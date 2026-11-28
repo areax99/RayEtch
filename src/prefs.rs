@@ -103,6 +103,12 @@ pub struct Prefs {
     // --- Schermo ---
     pub antialiasing: bool,
     pub filled_rendering: bool,
+    /// Finestra › Stile visualizzazione "Spesso": outlines drawn 2 px wide (off: "Liscio", 1 px)
+    #[serde(default)]
+    pub thick_lines: bool,
+    /// Finestra: which bars and panels are shown
+    #[serde(default)]
+    pub shown: Shown,
     pub reduce_motion: bool,
     pub dark_background: bool,
     pub palette_labels: bool,
@@ -194,6 +200,8 @@ impl Default for Prefs {
             nudge_coarse: 20.0,
             antialiasing: true,
             filled_rendering: false,
+            thick_lines: false,
+            shown: Shown::default(),
             reduce_motion: false,
             dark_background: false,
             palette_labels: true,
@@ -291,5 +299,55 @@ impl Prefs {
 
     pub fn set_check_updates(on: bool) {
         crate::i18n::save_json("update_auto.json", &on);
+    }
+}
+
+/// Finestra's ticks (picture 41): the toolbars and the panels on the right.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Shown {
+    pub main: bool,
+    pub numeric: bool,
+    pub creation: bool,
+    pub text_options: bool,
+    pub modifiers: bool,
+    pub arrange: bool,
+    pub distribute: bool,
+    pub palette: bool,
+    pub docking: bool,
+    pub modes: bool,
+    pub cuts: bool,
+    pub laser: bool,
+    pub library: bool,
+    pub move_tab: bool,
+    pub console: bool,
+    pub shape: bool,
+    pub var_text: bool,
+    /// F12 "Attiva/disattiva pannelli laterali"
+    pub side_panels: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown {
+            main: true,
+            numeric: true,
+            creation: true,
+            text_options: true,
+            modifiers: true,
+            arrange: true,
+            distribute: true,
+            palette: true,
+            docking: true,
+            modes: true,
+            cuts: true,
+            laser: true,
+            library: true,
+            move_tab: true,
+            console: true,
+            shape: true,
+            var_text: true,
+            side_panels: true,
+        }
     }
 }

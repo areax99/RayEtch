@@ -99,7 +99,7 @@ pub fn prims(s: &Shape) -> Vec<Prim> {
                 })
                 .collect()
         }
-        Geometry::Image { .. } | Geometry::Polygon { .. } | Geometry::Star { .. } | Geometry::Path { .. } | Geometry::Text { .. } => {
+        Geometry::Image { .. } | Geometry::Polygon { .. } | Geometry::Star { .. } | Geometry::Path { .. } | Geometry::Curves { .. } | Geometry::Text { .. } => {
             let mut v = Vec::new();
             for pl in s.geom.local_paths() {
                 let n = pl.pts.len();

@@ -85,6 +85,8 @@ impl RayEtch {
             "pnc_align" | "pnc_align_noscale" => self.pnc.a.is_some() && self.pnc.b.is_some(),
             "pnc_reset" => self.pnc.a.is_some() || self.pnc.b.is_some() || self.pnc.fit.is_some(),
             "taper" => self.doc.device.rotary.enabled && n > 0 && !busy,
+            "zoom_sel" => n > 0,
+            "dock_art" | "dock_camera_pnc" | "dock_cameras" | "dock_files" | "dock_macros" => false,
             "home" | "unlock" | "fire_on" | "fire_off" | "run_gcode" | "goto_origin" => self.connected.is_some(),
             other if other.starts_with("align_") => items() >= 2,
             _ => true,
@@ -248,31 +250,37 @@ pub fn install(ctx: &egui::Context) -> Option<SystemMenu> {
     let web = Submenu::new(tr("Strumenti Web"), true);
     add_rows(&web, crate::webtools::rows())?;
 
-    let theme_menu = Submenu::new(tr("Tema"), true);
-    add_rows(&theme_menu, crate::filemenu::theme_rows(crate::prefs::with(|p| p.theme)))?;
-    let window = Submenu::with_items(
-        tr("Finestra"),
-        true,
-        &[
-            &item("fit", tr("Adatta alla pagina"), None),
-            &item("zoom_in", tr("Ingrandisci"), None),
-            &item("zoom_out", tr("Riduci"), None),
-            &sep(),
-            &item("tab_laser", tr("Laser"), None),
-            &item("tab_move", tr("Sposta"), None),
-            &item("tab_console", tr("Console"), None),
-            &item("tab_shape", tr("Proprietà forma"), None),
-            &sep(),
-            &item("reset_layout", tr("Reimposta disposizione predefinita"), None),
-            &sep(),
-            &theme_menu,
-            &item("settings_win", tr("Impostazioni"), None),
-            &sep(),
-            &PredefinedMenuItem::minimize(Some(tr("Riduci a icona"))),
-            &PredefinedMenuItem::fullscreen(Some(tr("Schermo intero"))),
-        ],
-    )
-    .ok()?;
+    // the original's Finestra menu (reference picture 41), from the same rows as the window's
+    let window = Submenu::new(tr("Finestra"), true);
+    fn add_window(parent: &Submenu, rows: Vec<crate::filemenu::FileRow>) -> Option<()> {
+        use crate::filemenu::FileRow;
+        for row in rows {
+            match row {
+                FileRow::Sep => parent.append(&PredefinedMenuItem::separator()).ok()?,
+                FileRow::Item(id, label, _, _) => {
+                    let m = Modifiers::META;
+                    let acc = match id.as_str() {
+                        "preview" => Some(Accelerator::new(Modifiers::ALT, Code::KeyP)),
+                        "fit" => Some(Accelerator::new(m, Code::Digit0)),
+                        "zoom_in" => Some(Accelerator::new(m, Code::Equal)),
+                        "zoom_out" => Some(Accelerator::new(m, Code::Minus)),
+                        "zoom_sel" => Some(Accelerator::new(m | Modifiers::SHIFT, Code::KeyA)),
+                        "toggle_fill" => Some(Accelerator::new(Modifiers::ALT | Modifiers::SHIFT, Code::KeyW)),
+                        "toggle_docks" => Some(Accelerator::new(Modifiers::empty(), Code::F12)),
+                        _ => None,
+                    };
+                    parent.append(&item(&id, &label, acc)).ok()?
+                }
+                FileRow::Sub(title, items) => {
+                    let sub = Submenu::new(title, true);
+                    add_window(&sub, items)?;
+                    parent.append(&sub).ok()?
+                }
+            }
+        }
+        Some(())
+    }
+    add_window(&window, crate::windowmenu::rows_from(&crate::prefs::with(|p| p.clone()), true, true))?;
 
     let help = Submenu::with_items(tr("Guida"), true, &[
             &item("updates", tr("Aggiornamenti…"), None),
@@ -328,6 +336,9 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
                 app.shape_tool = *t;
             }
             ctx.request_repaint();
+            return;
+        }
+        if crate::windowmenu::run(app, ctx, id) {
             return;
         }
         if crate::webtools::run(app, id) {

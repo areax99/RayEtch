@@ -13,6 +13,10 @@ mod organize;
 mod lasertools;
 mod webtools;
 mod webview;
+mod windowmenu;
+mod curves;
+mod shapetools;
+mod pages;
 mod bugreport;
 mod canvas;
 mod combine;
@@ -216,6 +220,28 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
                     if let Some(d) = a.barcode_dialog.take() {
                         barcode::apply(&mut a, d.shape, &d.spec);
                     }
+                }
+            }
+            // RAYETCH_OPEN=nodes (for testing): a rectangle and a circle, Modifica nodi on the rectangle
+            if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("nodes")) {
+                use model::{Geometry, Shape};
+                let r = a.doc.add_shape(Shape::new(0, Geometry::Rect { w: 120.0, h: 80.0, radius: 0.0 }, 0, 120.0, 250.0));
+                a.doc.add_shape(Shape::new(0, Geometry::Ellipse { rx: 50.0, ry: 50.0 }, 0, 300.0, 120.0));
+                a.tool = app::Tool::Nodes;
+                a.node_edit.shape = Some(r);
+                a.selection = vec![r];
+                // nodes,fillet / nodes,start: the corner or start-point tool instead
+                if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("fillet")) {
+                    a.tool = app::Tool::Fillet;
+                    a.fillet_radius = 15.0;
+                    // nodes,fillet,small: then rounded again at 5 mm (a scripted click comes after)
+                    if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("small")) {
+                        a.round_corner([180.0, 290.0], &canvas::Xf { origin: eframe::egui::pos2(0.0, 0.0), zoom: 2.0 }, 15.0);
+                        a.fillet_radius = 5.0;
+                    }
+                }
+                if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("start")) {
+                    a.tool = app::Tool::StartPoint;
                 }
             }
             // RAYETCH_OPEN=offsetpreview (for testing): two circles welded, on an Offset Fill layer, previewed

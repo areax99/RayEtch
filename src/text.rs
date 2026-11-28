@@ -300,6 +300,7 @@ fn lay_out(text: &str, size: f64, font_name: &str, style: &TextStyle) -> Option<
     Some(Laid { glyphs, carets, line_h, asc: face.ascender() as f64 * scale, desc: face.descender() as f64 * scale })
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn bounds<'a>(paths: impl Iterator<Item = &'a Polyline>) -> Option<([f64; 2], [f64; 2])> {
     let mut min = [f64::INFINITY; 2];
     let mut max = [f64::NEG_INFINITY; 2];
@@ -316,24 +317,27 @@ fn bounds<'a>(paths: impl Iterator<Item = &'a Polyline>) -> Option<([f64; 2], [f
 /// (Allinea X: its left, middle or right on the origin), then one shift for the whole block
 /// (Allinea Y: the top of the first line, the block's middle, or the last line's baseline).
 fn placement(l: &Laid, style: &TextStyle) -> (Vec<f64>, f64) {
+    // measured from the font's own steps (each letter's advance, the line's ascender and
+    // descender), not from the drawn outlines: deleting or typing a letter then never moves the
+    // rest of the text (a "g" or a "T" changed the outlines' box and the text jumped)
     let lines = l.carets.last().map(|c| c.1 + 1).unwrap_or(1);
     let mut dx = vec![0.0; lines];
     for (li, d) in dx.iter_mut().enumerate() {
-        // a line's extent: its letters, or its caret run when it has none (an empty line)
-        let ext = bounds(l.glyphs.iter().filter(|g| g.0 == li).flat_map(|g| g.1.iter())).map(|(a, b)| (a[0], b[0])).unwrap_or_else(|| {
-            let xs: Vec<f64> = l.carets.iter().filter(|c| c.1 == li).map(|c| c.0).collect();
-            (xs.first().copied().unwrap_or(0.0), xs.last().copied().unwrap_or(0.0))
-        });
+        let xs: Vec<f64> = l.carets.iter().filter(|c| c.1 == li).map(|c| c.0).collect();
+        let start = xs.first().copied().unwrap_or(0.0);
+        // the end caret also carries the spacing after the last letter: leave it out
+        let end = xs.last().copied().unwrap_or(0.0) - if xs.len() > 1 { style.hspace } else { 0.0 };
         *d = match style.align_x {
-            0 => -ext.0,
-            2 => -ext.1,
-            _ => -(ext.0 + ext.1) / 2.0,
+            0 => -start,
+            2 => -end,
+            _ => -(start + end) / 2.0,
         };
     }
+    let bottom = -((lines - 1) as f64) * l.line_h + l.desc;
     let dy = match style.align_y {
         0 => -l.asc,
         2 => (lines - 1) as f64 * l.line_h,
-        _ => bounds(l.glyphs.iter().flat_map(|g| g.1.iter())).map(|(a, b)| -(a[1] + b[1]) / 2.0).unwrap_or(0.0),
+        _ => -(l.asc + bottom) / 2.0,
     };
     (dx, dy)
 }
@@ -541,9 +545,18 @@ mod style_tests {
         let base = TextStyle::default();
         let plain = styled_outline("HH", 20.0, &font, &base);
         let (a, b) = bx(&plain);
-        assert!((a[0] + b[0]).abs() < 1e-6 && (a[1] + b[1]).abs() < 1e-6, "centred");
+        assert!((a[0] + b[0]).abs() < 3.0 && (a[1] + b[1]).abs() < 6.0, "about centred");
         let left = styled_outline("HH", 20.0, &font, &TextStyle { align_x: 0, ..base.clone() });
-        assert!(bx(&left).0[0].abs() < 1e-6);
+        assert!((0.0..3.0).contains(&bx(&left).0[0]), "left side bearing only");
+        // deleting a letter (even one going below the line) leaves the others where they were
+        let st = TextStyle { align_x: 0, ..base.clone() };
+        let two = styled_outline("Hg", 20.0, &font, &st);
+        let one = styled_outline("H", 20.0, &font, &st);
+        let (t, o) = (bx(&two), bx(&one));
+        assert!((t.0[0] - o.0[0]).abs() < 1e-9 && (t.1[1] - o.1[1]).abs() < 1e-9, "H stays put");
+        let mid = styled_outline("Hg", 20.0, &font, &base);
+        let mid1 = styled_outline("Hgx", 20.0, &font, &base);
+        assert!((bx(&mid).1[1] - bx(&mid1).1[1]).abs() < 1e-9, "centred text keeps its height");
         let wide = styled_outline("HH", 20.0, &font, &TextStyle { hspace: 5.0, ..base.clone() });
         assert!((bx(&wide).1[0] - bx(&wide).0[0]) - (b[0] - a[0]) > 4.9);
         // letters pushed onto each other: welded is one outline, not welded keeps two

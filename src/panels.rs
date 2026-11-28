@@ -409,6 +409,8 @@ pub fn tool_it(t: Tool) -> &'static str {
         Tool::Measure => tr("Misura"),
         Tool::PositionLaser => tr("Posiziona laser"),
         Tool::Tabs => tr("Linguette"),
+        Tool::StartPoint => tr("Imposta il punto iniziale della forma"),
+        Tool::Fillet => tr("Arrotonda angoli"),
     }
 }
 
@@ -491,32 +493,10 @@ pub fn menu_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             });
             ui.menu_button(tr("Strumenti Web"), |ui| file_rows(app, ui, crate::webtools::rows()));
             ui.menu_button(tr("Finestra"), |ui| {
-                if ui.button(tr("Adatta alla pagina")).clicked() {
-                    app.view.fit_pending = true;
-                }
-                if ui.button(tr("Ingrandisci")).clicked() {
-                    crate::canvas::zoom_relative(app, crate::canvas::ZOOM_IN_FACTOR);
-                }
-                if ui.button(tr("Riduci")).clicked() {
-                    crate::canvas::zoom_relative(app, crate::canvas::ZOOM_OUT_FACTOR);
-                }
-                ui.separator();
-                for (t, l) in [(RightTab::Laser, tr("Laser")), (RightTab::Move, tr("Sposta")), (RightTab::Console, tr("Console")), (RightTab::Shape, tr("Proprietà forma"))] {
-                    if ui.button(l).clicked() {
-                        app.right_tab = t;
-                    }
-                }
-                ui.separator();
-                if ui.button(tr("Reimposta disposizione predefinita")).clicked() {
-                    app.reset_layout = true;
-                }
-                ui.separator();
-                let theme = app.prefs.theme;
-                ui.menu_button(tr("Tema"), |ui| file_rows(app, ui, crate::filemenu::theme_rows(theme)));
-                if ui.button(tr("Impostazioni")).clicked() {
-                    ui.close();
-                    app.show_settings = true;
-                }
+                let rows = crate::windowmenu::rows(app);
+                // a long menu: it scrolls when the window is shorter than it
+                let max_h = (ui.ctx().content_rect().height() - 60.0).max(200.0);
+                egui::ScrollArea::vertical().id_salt("window_menu").max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| file_rows(app, ui, rows));
             });
             ui.menu_button(tr("Guida"), |ui| {
                 if ui.button(tr("Aggiornamenti…")).clicked() {
@@ -808,69 +788,74 @@ pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
             if cfg!(target_os = "macos") {
                 ui.add_space(MAC_WINDOW_BUTTONS_WIDTH);
             }
-            if tb(ui, TbIcon::New, tr("Nuovo progetto")) {
-                app.new_doc(ui.ctx());
+            let shown = app.prefs.shown.clone();
+            if shown.main {
+                if tb(ui, TbIcon::New, tr("Nuovo progetto")) {
+                    app.new_doc(ui.ctx());
+                }
+                if tb(ui, TbIcon::Open, tr("Apri progetto")) {
+                    app.open_dialog(ui.ctx());
+                }
+                if tb(ui, TbIcon::Save, tr("Salva")) {
+                    app.save(false);
+                }
+                if tb(ui, TbIcon::Import, tr("Importa SVG o immagine")) {
+                    app.import_dialog();
+                }
+                if gated(app, ui, "export_gcode", |ui| tb(ui, TbIcon::Export, tr("Esporta G-code"))) {
+                    app.save_gcode();
+                }
+                ui.separator();
+                if gated(app, ui, "undo", |ui| tb(ui, TbIcon::Undo, tr("Annulla"))) {
+                    app.do_undo();
+                }
+                if gated(app, ui, "redo", |ui| tb(ui, TbIcon::Redo, tr("Ripeti"))) {
+                    app.do_redo();
+                }
+                ui.separator();
+                if gated(app, ui, "cut", |ui| tb(ui, TbIcon::Cut, tr("Taglia"))) {
+                    app.cut();
+                }
+                if gated(app, ui, "copy", |ui| tb(ui, TbIcon::Copy, tr("Copia"))) {
+                    app.copy();
+                }
+                if gated(app, ui, "paste", |ui| tb(ui, TbIcon::Paste, tr("Incolla"))) {
+                    app.paste(5.0);
+                }
+                if gated(app, ui, "delete", |ui| tb(ui, TbIcon::Delete, tr("Elimina"))) {
+                    app.delete_selection();
+                }
+                ui.separator();
+                if tb(ui, TbIcon::Fit, tr("Adatta alla pagina")) {
+                    app.view.fit_pending = true;
+                }
+                if tb(ui, TbIcon::ZoomIn, tr("Ingrandisci")) {
+                    crate::canvas::zoom_relative(app, crate::canvas::ZOOM_IN_FACTOR);
+                }
+                if tb(ui, TbIcon::ZoomOut, tr("Riduci")) {
+                    crate::canvas::zoom_relative(app, crate::canvas::ZOOM_OUT_FACTOR);
+                }
+                ui.separator();
+                if gated(app, ui, "preview", |ui| tb(ui, TbIcon::Preview, tr("Anteprima del lavoro (Alt+P)"))) {
+                    app.open_preview();
+                }
+                if tb(ui, TbIcon::Device, tr("Impostazioni dispositivo")) {
+                    app.show_device = true;
+                }
+                ui.separator();
             }
-            if tb(ui, TbIcon::Open, tr("Apri progetto")) {
-                app.open_dialog(ui.ctx());
+            if shown.modifiers {
+                if gated(app, ui, "mirror_h", |ui| mirror_icon(ui, false, vec2(30.0, 28.0), tr("Specchia orizzontalmente"))) {
+                    app.mirror(true);
+                }
+                if gated(app, ui, "mirror_v", |ui| mirror_icon(ui, true, vec2(30.0, 28.0), tr("Specchia verticalmente"))) {
+                    app.mirror(false);
+                }
+                if gated(app, ui, "center_page", |ui| tb(ui, TbIcon::Center, tr("Centra nella pagina"))) {
+                    app.center_on_page();
+                }
+                ui.separator();
             }
-            if tb(ui, TbIcon::Save, tr("Salva")) {
-                app.save(false);
-            }
-            if tb(ui, TbIcon::Import, tr("Importa SVG o immagine")) {
-                app.import_dialog();
-            }
-            if gated(app, ui, "export_gcode", |ui| tb(ui, TbIcon::Export, tr("Esporta G-code"))) {
-                app.save_gcode();
-            }
-            ui.separator();
-            if gated(app, ui, "undo", |ui| tb(ui, TbIcon::Undo, tr("Annulla"))) {
-                app.do_undo();
-            }
-            if gated(app, ui, "redo", |ui| tb(ui, TbIcon::Redo, tr("Ripeti"))) {
-                app.do_redo();
-            }
-            ui.separator();
-            if gated(app, ui, "cut", |ui| tb(ui, TbIcon::Cut, tr("Taglia"))) {
-                app.cut();
-            }
-            if gated(app, ui, "copy", |ui| tb(ui, TbIcon::Copy, tr("Copia"))) {
-                app.copy();
-            }
-            if gated(app, ui, "paste", |ui| tb(ui, TbIcon::Paste, tr("Incolla"))) {
-                app.paste(5.0);
-            }
-            if gated(app, ui, "delete", |ui| tb(ui, TbIcon::Delete, tr("Elimina"))) {
-                app.delete_selection();
-            }
-            ui.separator();
-            if tb(ui, TbIcon::Fit, tr("Adatta alla pagina")) {
-                app.view.fit_pending = true;
-            }
-            if tb(ui, TbIcon::ZoomIn, tr("Ingrandisci")) {
-                crate::canvas::zoom_relative(app, crate::canvas::ZOOM_IN_FACTOR);
-            }
-            if tb(ui, TbIcon::ZoomOut, tr("Riduci")) {
-                crate::canvas::zoom_relative(app, crate::canvas::ZOOM_OUT_FACTOR);
-            }
-            ui.separator();
-            if gated(app, ui, "preview", |ui| tb(ui, TbIcon::Preview, tr("Anteprima del lavoro (Alt+P)"))) {
-                app.open_preview();
-            }
-            if tb(ui, TbIcon::Device, tr("Impostazioni dispositivo")) {
-                app.show_device = true;
-            }
-            ui.separator();
-            if gated(app, ui, "mirror_h", |ui| mirror_icon(ui, false, vec2(30.0, 28.0), tr("Specchia orizzontalmente"))) {
-                app.mirror(true);
-            }
-            if gated(app, ui, "mirror_v", |ui| mirror_icon(ui, true, vec2(30.0, 28.0), tr("Specchia verticalmente"))) {
-                app.mirror(false);
-            }
-            if gated(app, ui, "center_page", |ui| tb(ui, TbIcon::Center, tr("Centra nella pagina"))) {
-                app.center_on_page();
-            }
-            ui.separator();
             arrange_toolbar(app, ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (txt, col) = match &app.connected {
@@ -975,6 +960,11 @@ fn compact_bar_style(ui: &mut egui::Ui) {
 
 pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
     let frame_nr = ui.ctx().cumulative_frame_nr();
+    let shown = app.prefs.shown.clone();
+    if !shown.numeric && !shown.text_options {
+        app.text_caret = None;
+        return;
+    }
     let bar_h = NB_ROW * 2.0 + NB_GAP;
     egui::Panel::top("numeric").frame(top_frame().fill(crate::theme::p().panel).inner_margin(egui::Margin::symmetric(10, 6))).show(ui, |ui| {
         // every group is exactly two rows tall and starts at the top, so labels and fields line up;
@@ -1004,261 +994,283 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             }
             // a typed value counts on Enter / leaving the box, a dragged one when the drag ends
             let committed = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
-            ui.add_enabled_ui(has, |ui| {
-                ui.spacing_mut().item_spacing.x = NB_SPACING;
-                nb_grid("pos").show(ui, |ui| {
-                    nb_label(ui, "PosX");
-                    let rx = nb_field(ui, 92.0, crate::i18n::dv(&mut x).speed(0.1).max_decimals(3).suffix(" mm"));
-                    ui.end_row();
-                    nb_label(ui, "PosY");
-                    let ry = nb_field(ui, 92.0, crate::i18n::dv(&mut y).speed(0.1).max_decimals(3).suffix(" mm"));
-                    ui.end_row();
-                    if rx.changed() || ry.changed() {
-                        let (dx, dy) = (x - a[0], y - a[1]);
-                        app.checkpoint(frame_nr);
-                        let sel = app.selection.clone();
-                        for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
-                            s.tx += dx;
-                            s.ty += dy;
-                        }
-                    }
-                });
-                if crate::icons::button(ui, crate::icons::Ic::Lock(app.lock_ratio), vec2(30.0, bar_h), 18.0, tr("Blocca proporzioni")) {
-                    app.lock_ratio = !app.lock_ratio;
-                }
-                nb_grid("size").show(ui, |ui| {
-                    nb_label(ui, tr("Larghezza"));
-                    let rw = nb_field(ui, 92.0, crate::i18n::dv(&mut w).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
-                    ui.end_row();
-                    nb_label(ui, tr("Altezza"));
-                    let rh = nb_field(ui, 92.0, crate::i18n::dv(&mut h).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
-                    ui.end_row();
-                    if (rw.changed() || rh.changed()) && has && w > 0.001 && h > 0.001 {
-                        let mut fx = if b.w() < 1e-9 { 1.0 } else { w / b.w() };
-                        let mut fy = if b.h() < 1e-9 { 1.0 } else { h / b.h() };
-                        if app.lock_ratio {
-                            if rw.changed() {
-                                fy = fx;
-                            } else {
-                                fx = fy;
+            if shown.numeric {
+                ui.add_enabled_ui(has, |ui| {
+                    ui.spacing_mut().item_spacing.x = NB_SPACING;
+                    nb_grid("pos").show(ui, |ui| {
+                        nb_label(ui, "PosX");
+                        let rx = nb_field(ui, 92.0, crate::i18n::dv(&mut x).speed(0.1).max_decimals(3).suffix(" mm"));
+                        ui.end_row();
+                        nb_label(ui, "PosY");
+                        let ry = nb_field(ui, 92.0, crate::i18n::dv(&mut y).speed(0.1).max_decimals(3).suffix(" mm"));
+                        ui.end_row();
+                        if rx.changed() || ry.changed() {
+                            let (dx, dy) = (x - a[0], y - a[1]);
+                            app.checkpoint(frame_nr);
+                            let sel = app.selection.clone();
+                            for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
+                                s.tx += dx;
+                                s.ty += dy;
                             }
                         }
-                        app.checkpoint(frame_nr);
-                        let sel = app.selection.clone();
-                        for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
-                            s.scale_about(fx, fy, a);
-                        }
+                    });
+                    if crate::icons::button(ui, crate::icons::Ic::Lock(app.lock_ratio), vec2(30.0, bar_h), 18.0, tr("Blocca proporzioni")) {
+                        app.lock_ratio = !app.lock_ratio;
                     }
-                });
-                // scale in %, about the reference point (QXY_ValueChanged 0x100c540e0)
-                nb_grid("scale").show(ui, |ui| {
-                    let rx = nb_field(ui, 92.0, crate::i18n::dv(&mut app.scale_pct[0]).speed(0.5).max_decimals(3).range(0.001..=100000.0).suffix(" %"));
-                    ui.end_row();
-                    let ry = nb_field(ui, 92.0, crate::i18n::dv(&mut app.scale_pct[1]).speed(0.5).max_decimals(3).range(0.001..=100000.0).suffix(" %"));
-                    ui.end_row();
-                    let (cx, cy) = (committed(&rx), committed(&ry));
-                    if (cx || cy) && has {
-                        let mut fx = app.scale_pct[0] / 100.0;
-                        let mut fy = app.scale_pct[1] / 100.0;
-                        if !cx {
-                            fx = 1.0;
-                        }
-                        if !cy {
-                            fy = 1.0;
-                        }
-                        if app.lock_ratio {
-                            if cx {
-                                fy = fx;
-                            } else {
-                                fx = fy;
+                    nb_grid("size").show(ui, |ui| {
+                        nb_label(ui, tr("Larghezza"));
+                        let rw = nb_field(ui, 92.0, crate::i18n::dv(&mut w).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        ui.end_row();
+                        nb_label(ui, tr("Altezza"));
+                        let rh = nb_field(ui, 92.0, crate::i18n::dv(&mut h).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        ui.end_row();
+                        if (rw.changed() || rh.changed()) && has && w > 0.001 && h > 0.001 {
+                            let mut fx = if b.w() < 1e-9 { 1.0 } else { w / b.w() };
+                            let mut fy = if b.h() < 1e-9 { 1.0 } else { h / b.h() };
+                            if app.lock_ratio {
+                                if rw.changed() {
+                                    fy = fx;
+                                } else {
+                                    fx = fy;
+                                }
                             }
-                        }
-                        if fx != 1.0 || fy != 1.0 {
                             app.checkpoint(frame_nr);
                             let sel = app.selection.clone();
                             for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
                                 s.scale_about(fx, fy, a);
                             }
                         }
-                        // the boxes go back to 100 % after scaling (estimated)
-                        app.scale_pct = [100.0, 100.0];
-                    } else if !rx.dragged() && !ry.dragged() && !rx.has_focus() && !ry.has_focus() {
-                        app.scale_pct = [100.0, 100.0];
-                    }
-                });
-                nb_grid("rot").show(ui, |ui| {
-                    nb_label(ui, tr("Ruota"));
-                    let r = ui.push_id("nb_rot", |ui| nb_field(ui, 72.0, crate::i18n::dv(&mut app.rot_input).speed(0.5).max_decimals(2).range(-360.0..=360.0).suffix("°"))).inner;
-                    // remember the box's id so the angle isn't refreshed under the person's typing
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("nb_rot_id"), r.id));
-                    // turned around the reference point chosen in the 9-dot grid, to the typed angle:
-                    // a typed value counts on Enter or leaving the box, a dragged one as it moves
-                    let apply = r.lost_focus() || r.dragged() || r.drag_stopped();
-                    let d = app.rot_input - cur_angle;
-                    if apply && d.abs() > 1e-6 && has {
-                        app.checkpoint(frame_nr);
-                        let sel = app.selection.clone();
-                        for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
-                            s.rotate_about(d, a);
+                    });
+                    // scale in %, about the reference point (QXY_ValueChanged 0x100c540e0)
+                    nb_grid("scale").show(ui, |ui| {
+                        let rx = nb_field(ui, 92.0, crate::i18n::dv(&mut app.scale_pct[0]).speed(0.5).max_decimals(3).range(0.001..=100000.0).suffix(" %"));
+                        ui.end_row();
+                        let ry = nb_field(ui, 92.0, crate::i18n::dv(&mut app.scale_pct[1]).speed(0.5).max_decimals(3).range(0.001..=100000.0).suffix(" %"));
+                        ui.end_row();
+                        let (cx, cy) = (committed(&rx), committed(&ry));
+                        if (cx || cy) && has {
+                            let mut fx = app.scale_pct[0] / 100.0;
+                            let mut fy = app.scale_pct[1] / 100.0;
+                            if !cx {
+                                fx = 1.0;
+                            }
+                            if !cy {
+                                fy = 1.0;
+                            }
+                            if app.lock_ratio {
+                                if cx {
+                                    fy = fx;
+                                } else {
+                                    fx = fy;
+                                }
+                            }
+                            if fx != 1.0 || fy != 1.0 {
+                                app.checkpoint(frame_nr);
+                                let sel = app.selection.clone();
+                                for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
+                                    s.scale_about(fx, fy, a);
+                                }
+                            }
+                            // the boxes go back to 100 % after scaling (estimated)
+                            app.scale_pct = [100.0, 100.0];
+                        } else if !rx.dragged() && !ry.dragged() && !rx.has_focus() && !ry.has_focus() {
+                            app.scale_pct = [100.0, 100.0];
                         }
-                    }
-                    ui.end_row();
-                    ui.label("");
-                    ui.label("");
-                    ui.end_row();
+                    });
+                    nb_grid("rot").show(ui, |ui| {
+                        nb_label(ui, tr("Ruota"));
+                        let r = ui.push_id("nb_rot", |ui| nb_field(ui, 72.0, crate::i18n::dv(&mut app.rot_input).speed(0.5).max_decimals(2).range(-360.0..=360.0).suffix("°"))).inner;
+                        // remember the box's id so the angle isn't refreshed under the person's typing
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("nb_rot_id"), r.id));
+                        // turned around the reference point chosen in the 9-dot grid, to the typed angle:
+                        // a typed value counts on Enter or leaving the box, a dragged one as it moves
+                        let apply = r.lost_focus() || r.dragged() || r.drag_stopped();
+                        let d = app.rot_input - cur_angle;
+                        if apply && d.abs() > 1e-6 && has {
+                            app.checkpoint(frame_nr);
+                            let sel = app.selection.clone();
+                            for s in app.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
+                                s.rotate_about(d, a);
+                            }
+                        }
+                        ui.end_row();
+                        ui.label("");
+                        ui.label("");
+                        ui.end_row();
+                    });
                 });
-            });
-            anchor_grid(ui, &mut app.anchor, "anchor");
-            ui.add(egui::Separator::default().vertical().spacing(6.0));
-            // "Lati": the polygon and star tools' number of sides, only while one of them is in use
-            if matches!(app.tool, Tool::Polygon | Tool::Star | Tool::DualStar) || matches!(app.shape_tool, Tool::Polygon) && app.tool == app.shape_tool {
-                nb_grid("sides").show(ui, |ui| {
-                    nb_label(ui, tr("Lati"));
-                    nb_field(ui, 50.0, crate::i18n::dv(&mut app.polygon_sides).range(3..=64)).on_hover_text(tr("Lati del poligono"));
-                    ui.end_row();
-                });
+                anchor_grid(ui, &mut app.anchor, "anchor");
+                ui.add(egui::Separator::default().vertical().spacing(6.0));
+                // "Lati": the polygon and star tools' number of sides, only while one of them is in use
+                if matches!(app.tool, Tool::Polygon | Tool::Star | Tool::DualStar) || matches!(app.shape_tool, Tool::Polygon) && app.tool == app.shape_tool {
+                    nb_grid("sides").show(ui, |ui| {
+                        nb_label(ui, tr("Lati"));
+                        nb_field(ui, 50.0, crate::i18n::dv(&mut app.polygon_sides).range(3..=64)).on_hover_text(tr("Lati del poligono"));
+                        ui.end_row();
+                    });
+                }
+                ui.add(egui::Separator::default().vertical().spacing(6.0));
             }
-            ui.add(egui::Separator::default().vertical().spacing(6.0));
-            // text options, like the original's text toolbar
-            let mut sel_text: Option<u64> = None;
-            if app.selection.len() == 1 {
-                if let Some(s) = app.doc.find(app.selection[0]) {
-                    if let Geometry::Text { text, size, font, style, .. } = &s.geom {
-                        sel_text = Some(s.id);
-                        if app.tool == Tool::Select && app.rot_for == app.selection && !ui.ctx().egui_wants_keyboard_input() {
-                            app.new_text = text.clone();
-                            app.text_size = *size;
-                            app.text_font = font.clone();
-                            app.text_style = style.clone();
+            if shown.text_options {
+                // text options, like the original's text toolbar
+                let mut sel_text: Option<u64> = None;
+                if app.selection.len() == 1 {
+                    if let Some(s) = app.doc.find(app.selection[0]) {
+                        if let Geometry::Text { text, size, font, style, .. } = &s.geom {
+                            sel_text = Some(s.id);
+                            if app.tool == Tool::Select && app.rot_for == app.selection && !ui.ctx().egui_wants_keyboard_input() {
+                                app.new_text = text.clone();
+                                app.text_size = *size;
+                                app.text_font = font.clone();
+                                app.text_style = style.clone();
+                            }
                         }
                     }
                 }
-            }
-            let mut changed = false;
-            nb_grid("textopts").show(ui, |ui| {
-                nb_label(ui, tr("Carattere"));
-                egui::ComboBox::from_id_salt("font").width(158.0).selected_text(app.text_font.clone()).show_ui(ui, |ui| {
-                    for f in crate::text::fonts() {
-                        if ui.selectable_label(app.text_font == f.name, &f.name).clicked() {
-                            app.text_font = f.name.clone();
-                            changed = true;
+                let mut changed = false;
+                nb_grid("textopts").show(ui, |ui| {
+                    nb_label(ui, tr("Carattere"));
+                    egui::ComboBox::from_id_salt("font").width(158.0).selected_text(app.text_font.clone()).show_ui(ui, |ui| {
+                        for f in crate::text::fonts() {
+                            if ui.selectable_label(app.text_font == f.name, &f.name).clicked() {
+                                app.text_font = f.name.clone();
+                                changed = true;
+                            }
                         }
-                    }
-                });
-                ui.end_row();
-                nb_label(ui, tr("Altezza"));
-                // the Testo box beside the height, so the whole text bar fits the one row
-                ui.horizontal(|ui| {
-                    changed |= nb_field(ui, 80.0, crate::i18n::dv(&mut app.text_size).speed(0.2).range(0.5..=1000.0).suffix(" mm")).changed();
-                    let out = egui::TextEdit::singleline(&mut app.new_text).hint_text(tr("Testo")).align(egui::Align2::LEFT_CENTER).desired_width(100.0).min_size(vec2(100.0, NB_ROW)).show(ui);
-                    changed |= out.response.changed();
-                    // typing in here edits the selected text on the canvas, where a cursor shows the spot
-                    app.text_caret = match (sel_text, out.response.has_focus(), out.cursor_range) {
-                        (Some(id), true, Some(r)) => Some((id, r.primary.index.into())),
-                        _ => None,
-                    };
-                    // a text picked for editing on the canvas: the cursor goes in here with all of it selected
-                    if std::mem::take(&mut app.focus_text_box) {
-                        // the box shows the picked text before it's selected for typing over
-                        if let Some(id) = sel_text
-                            && let Some(Geometry::Text { text, size, font, style, .. }) = app.doc.find(id).map(|s| &s.geom)
-                        {
-                            app.new_text = text.clone();
-                            app.text_size = *size;
-                            app.text_font = font.clone();
-                            app.text_style = style.clone();
-                        }
-                        out.response.request_focus();
-                        let mut st = out.state;
-                        let n = app.new_text.chars().count();
-                        let range = match app.focus_text_at.take() {
-                            // clicked on the canvas: the cursor at that spot
-                            Some(i) => egui::text::CCursorRange::one(egui::text::CCursor::new(i.min(n))),
-                            None => egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n)),
+                    });
+                    ui.end_row();
+                    nb_label(ui, tr("Altezza"));
+                    // the Testo box beside the height, so the whole text bar fits the one row
+                    ui.horizontal(|ui| {
+                        changed |= nb_field(ui, 80.0, crate::i18n::dv(&mut app.text_size).speed(0.2).range(0.5..=1000.0).suffix(" mm")).changed();
+                        let out = egui::TextEdit::singleline(&mut app.new_text).hint_text(tr("Testo")).align(egui::Align2::LEFT_CENTER).desired_width(100.0).min_size(vec2(100.0, NB_ROW)).show(ui);
+                        changed |= out.response.changed();
+                        // typing in here edits the selected text on the canvas, where a cursor shows the spot
+                        app.text_caret = match (sel_text, out.response.has_focus(), out.cursor_range) {
+                            (Some(id), true, Some(r)) => Some((id, r.primary.index.into())),
+                            _ => None,
                         };
-                        st.cursor.set_char_range(Some(range));
-                        st.store(ui.ctx(), out.response.id);
-                    }
-                });
-                ui.end_row();
-            });
-            // Grassetto, Maiuscolo, Saldato / Corsivo, Distorsione (picture 40)
-            {
-                let st = &mut app.text_style;
-                egui::Grid::new("textflags").num_columns(3).spacing(vec2(8.0, NB_GAP)).min_row_height(NB_ROW).show(ui, |ui| {
-                    changed |= switch(ui, &mut st.bold, tr("Grassetto")).changed();
-                    changed |= switch(ui, &mut st.upper, tr("Maiuscolo")).changed();
-                    changed |= switch(ui, &mut st.welded, tr("Saldato")).changed();
+                        // a text picked for editing on the canvas: the cursor goes in here with all of it selected
+                        if std::mem::take(&mut app.focus_text_box) {
+                            // the box shows the picked text before it's selected for typing over
+                            if let Some(id) = sel_text
+                                && let Some(Geometry::Text { text, size, font, style, .. }) = app.doc.find(id).map(|s| &s.geom)
+                            {
+                                app.new_text = text.clone();
+                                app.text_size = *size;
+                                app.text_font = font.clone();
+                                app.text_style = style.clone();
+                            }
+                            out.response.request_focus();
+                            let mut st = out.state;
+                            let n = app.new_text.chars().count();
+                            let range = match app.focus_text_at.take() {
+                                // clicked on the canvas: the cursor at that spot
+                                Some(i) => egui::text::CCursorRange::one(egui::text::CCursor::new(i.min(n))),
+                                None => egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n)),
+                            };
+                            st.cursor.set_char_range(Some(range));
+                            st.store(ui.ctx(), out.response.id);
+                        }
+                    });
                     ui.end_row();
-                    changed |= switch(ui, &mut st.italic, tr("Corsivo")).changed();
-                    changed |= switch(ui, &mut st.distort, tr("Distorsione")).on_hover_text(tr("Acceso: ridimensionando il testo le lettere si allungano; spento: il testo mantiene le proporzioni")).changed();
+                });
+                // Grassetto, Maiuscolo, Saldato / Corsivo, Distorsione (picture 40)
+                {
+                    let st = &mut app.text_style;
+                    egui::Grid::new("textflags").num_columns(3).spacing(vec2(8.0, NB_GAP)).min_row_height(NB_ROW).show(ui, |ui| {
+                        changed |= switch(ui, &mut st.bold, tr("Grassetto")).changed();
+                        changed |= switch(ui, &mut st.upper, tr("Maiuscolo")).changed();
+                        changed |= switch(ui, &mut st.welded, tr("Saldato")).changed();
+                        ui.end_row();
+                        changed |= switch(ui, &mut st.italic, tr("Corsivo")).changed();
+                        changed |= switch(ui, &mut st.distort, tr("Distorsione")).on_hover_text(tr("Acceso: ridimensionando il testo le lettere si allungano; spento: il testo mantiene le proporzioni")).changed();
+                        ui.end_row();
+                    });
+                }
+                ui.add(egui::Separator::default().vertical().spacing(6.0));
+                // Spaziatura orizzontale / verticale, Allinea X / Y, the text type and Offset (picture 40)
+                nb_grid("textspace").show(ui, |ui| {
+                    let st = &mut app.text_style;
+                    nb_label(ui, tr("Spaziatura orizzontale"));
+                    changed |= nb_field(ui, 70.0, crate::i18n::dv(&mut st.hspace).speed(0.05).range(-1000.0..=1000.0).fixed_decimals(2)).changed();
+                    nb_label(ui, tr("Allinea X"));
+                    let xs = [tr("Sinistra"), tr("Centrale"), tr("Destra")];
+                    egui::ComboBox::from_id_salt("text_align_x").width(72.0).selected_text(xs[(st.align_x as usize).min(2)]).show_ui(ui, |ui| {
+                        for (i, n) in xs.iter().enumerate() {
+                            changed |= ui.selectable_value(&mut st.align_x, i as u8, *n).changed();
+                        }
+                    });
+                    let names = crate::vartext::EVAL_TYPES;
+                    let before = st.eval;
+                    egui::ComboBox::from_id_salt("text_eval").width(86.0).selected_text(tr(names[st.eval.min(names.len() - 1)])).show_ui(ui, |ui| {
+                        for (i, n) in names.iter().enumerate() {
+                            changed |= ui.selectable_value(&mut st.eval, i, tr(n)).changed();
+                        }
+                    })
+                    .response
+                    .on_hover_text(tr("Testo variabile: il testo è un modello che RayEtch riempie da solo a ogni lavoro.\nData/Ora: la data e l'ora attuali (es. dd/MM/yyyy hh:mm; il testo fisso va tra apici, es. 'Lotto' dd/MM).\nNumero di serie: un numero che cresce a ogni lavoro (es. 000d → 0001, 0002…).\nUnione/CSV: una colonna della riga attuale di un file CSV (%0 la prima, %1 la seconda…).\nContatore e file CSV si impostano nella scheda Testo variabile."));
+                    // a text that isn't a pattern for the chosen type yet gets one to start from, so its
+                    // letters aren't read as codes ("RayEtch" would turn into numbers with Data/Ora)
+                    if st.eval != before && !crate::vartext::looks_like_pattern(&app.new_text, st.eval) {
+                        app.new_text = crate::vartext::starter_pattern(st.eval).to_string();
+                    }
+                    ui.end_row();
+                    nb_label(ui, tr("Spaziatura verticale"));
+                    changed |= nb_field(ui, 70.0, crate::i18n::dv(&mut st.vspace).speed(0.05).range(-1000.0..=1000.0).fixed_decimals(2)).changed();
+                    nb_label(ui, tr("Allinea Y"));
+                    let ys = [tr("Alto"), tr("Centrale"), tr("Basso")];
+                    egui::ComboBox::from_id_salt("text_align_y").width(72.0).selected_text(ys[(st.align_y as usize).min(2)]).show_ui(ui, |ui| {
+                        for (i, n) in ys.iter().enumerate() {
+                            changed |= ui.selectable_value(&mut st.align_y, i as u8, *n).changed();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        // "Offset testo" is only the key of its short translations (Spanish "Despl."); Italian shows "Offset"
+                        nb_label(ui, if crate::i18n::current() == crate::i18n::Lang::It { "Offset" } else { tr("Offset testo") });
+                        // on a path: how far along it the text sits (mm); otherwise the variable-text offset
+                        if st.path.is_some() {
+                            changed |= ui
+                                .add(crate::i18n::dv(&mut st.path_offset).speed(0.2).fixed_decimals(1).suffix(" mm"))
+                                .on_hover_text(tr("Sposta il testo lungo il tracciato (si può anche trascinare il testo)"))
+                                .changed();
+                        } else {
+                            changed |= ui
+                                .add_enabled(st.eval != 0, crate::i18n::dv(&mut st.offset).speed(0.2).min_decimals(0))
+                                .on_hover_text(tr("Si somma al contatore o alla riga CSV per questo testo"))
+                                .changed();
+                        }
+                    });
                     ui.end_row();
                 });
-            }
-            ui.add(egui::Separator::default().vertical().spacing(6.0));
-            // Spaziatura orizzontale / verticale, Allinea X / Y, the text type and Offset (picture 40)
-            nb_grid("textspace").show(ui, |ui| {
-                let st = &mut app.text_style;
-                nb_label(ui, tr("Spaziatura orizzontale"));
-                changed |= nb_field(ui, 70.0, crate::i18n::dv(&mut st.hspace).speed(0.05).range(-1000.0..=1000.0).fixed_decimals(2)).changed();
-                nb_label(ui, tr("Allinea X"));
-                let xs = [tr("Sinistra"), tr("Centrale"), tr("Destra")];
-                egui::ComboBox::from_id_salt("text_align_x").width(72.0).selected_text(xs[(st.align_x as usize).min(2)]).show_ui(ui, |ui| {
-                    for (i, n) in xs.iter().enumerate() {
-                        changed |= ui.selectable_value(&mut st.align_x, i as u8, *n).changed();
-                    }
-                });
-                let names = crate::vartext::EVAL_TYPES;
-                let before = st.eval;
-                egui::ComboBox::from_id_salt("text_eval").width(86.0).selected_text(tr(names[st.eval.min(names.len() - 1)])).show_ui(ui, |ui| {
-                    for (i, n) in names.iter().enumerate() {
-                        changed |= ui.selectable_value(&mut st.eval, i, tr(n)).changed();
-                    }
-                })
-                .response
-                .on_hover_text(tr("Testo variabile: il testo è un modello che RayEtch riempie da solo a ogni lavoro.\nData/Ora: la data e l'ora attuali (es. dd/MM/yyyy hh:mm; il testo fisso va tra apici, es. 'Lotto' dd/MM).\nNumero di serie: un numero che cresce a ogni lavoro (es. 000d → 0001, 0002…).\nUnione/CSV: una colonna della riga attuale di un file CSV (%0 la prima, %1 la seconda…).\nContatore e file CSV si impostano nella scheda Testo variabile."));
-                // a text that isn't a pattern for the chosen type yet gets one to start from, so its
-                // letters aren't read as codes ("RayEtch" would turn into numbers with Data/Ora)
-                if st.eval != before && !crate::vartext::looks_like_pattern(&app.new_text, st.eval) {
-                    app.new_text = crate::vartext::starter_pattern(st.eval).to_string();
-                }
-                ui.end_row();
-                nb_label(ui, tr("Spaziatura verticale"));
-                changed |= nb_field(ui, 70.0, crate::i18n::dv(&mut st.vspace).speed(0.05).range(-1000.0..=1000.0).fixed_decimals(2)).changed();
-                nb_label(ui, tr("Allinea Y"));
-                let ys = [tr("Alto"), tr("Centrale"), tr("Basso")];
-                egui::ComboBox::from_id_salt("text_align_y").width(72.0).selected_text(ys[(st.align_y as usize).min(2)]).show_ui(ui, |ui| {
-                    for (i, n) in ys.iter().enumerate() {
-                        changed |= ui.selectable_value(&mut st.align_y, i as u8, *n).changed();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    // "Offset testo" is only the key of its short translations (Spanish "Despl."); Italian shows "Offset"
-                    nb_label(ui, if crate::i18n::current() == crate::i18n::Lang::It { "Offset" } else { tr("Offset testo") });
-                    // on a path: how far along it the text sits (mm); otherwise the variable-text offset
-                    if st.path.is_some() {
-                        changed |= ui
-                            .add(crate::i18n::dv(&mut st.path_offset).speed(0.2).fixed_decimals(1).suffix(" mm"))
-                            .on_hover_text(tr("Sposta il testo lungo il tracciato (si può anche trascinare il testo)"))
-                            .changed();
-                    } else {
-                        changed |= ui
-                            .add_enabled(st.eval != 0, crate::i18n::dv(&mut st.offset).speed(0.2).min_decimals(0))
-                            .on_hover_text(tr("Si somma al contatore o alla riga CSV per questo testo"))
-                            .changed();
-                    }
-                });
-                ui.end_row();
-            });
-            if changed {
-                if let Some(id) = sel_text {
-                    app.checkpoint(frame_nr);
-                    let (t, sz, f, style) = (app.new_text.clone(), app.text_size, app.text_font.clone(), app.text_style.clone());
-                    if let Some(s) = app.doc.find_mut(id) {
-                        s.geom = Geometry::Text { text: t, size: sz, font: f, outline: Vec::new(), style };
-                        s.geom.rebuild_text();
+                if changed {
+                    if let Some(id) = sel_text {
+                        app.checkpoint(frame_nr);
+                        let (t, sz, f, style) = (app.new_text.clone(), app.text_size, app.text_font.clone(), app.text_style.clone());
+                        if let Some(s) = app.doc.find_mut(id) {
+                            // typing or deleting letters keeps the start of the text where it is (the
+                            // person's request): only the words changed, so the shape is moved back by
+                            // however much the first letter's spot moved
+                            let keep = match &s.geom {
+                                Geometry::Text { text: old, size: osz, font: of, style: ost, .. }
+                                    if *old != t && *osz == sz && *of == f && *ost == style && style.path.is_none() =>
+                                {
+                                    crate::text::caret_at(old, sz, &f, &style, 0).map(|c| c.0)
+                                }
+                                _ => None,
+                            };
+                            s.geom = Geometry::Text { text: t.clone(), size: sz, font: f.clone(), outline: Vec::new(), style: style.clone() };
+                            s.geom.rebuild_text();
+                            if let (Some(before), Some((after, _))) = (keep, crate::text::caret_at(&t, sz, &f, &style, 0)) {
+                                let (wb, wa) = (s.to_world(before), s.to_world(after));
+                                s.tx += wb[0] - wa[0];
+                                s.ty += wb[1] - wa[1];
+                            }
+                        }
                     }
                 }
+            } else {
+                app.text_caret = None;
             }
 
         });
@@ -1286,7 +1298,12 @@ pub fn status_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             ui.separator();
             // the original's Sposta / Dimensione / Ruota switches: what the mouse may do to a selection
             let before = app.edit_switches;
+            // Finestra › Modalità
+            let modes = app.prefs.shown.modes;
             for (i, l) in [tr("Sposta"), tr("Dimensione"), tr("Ruota")].into_iter().enumerate() {
+                if !modes {
+                    break;
+                }
                 switch(ui, &mut app.edit_switches[i], l);
             }
             if app.edit_switches != before && app.prefs.save_move_rotate_scale_switches {
@@ -1307,6 +1324,10 @@ pub fn status_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
 }
 
 pub fn palette_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
+    // Finestra › Tavolozza colori
+    if !app.prefs.shown.palette {
+        return;
+    }
     egui::Panel::bottom("palette").frame(theme::bar_frame(crate::theme::p().bg).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -1334,6 +1355,8 @@ pub fn palette_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     app.set_layer_of_selection(i);
                 }
             }
+            // the page tabs at the row's right end: they take no room from the drawing
+            crate::pages::page_tabs(app, ui);
         });
     });
 }
@@ -1355,6 +1378,8 @@ fn tool_button(ui: &mut egui::Ui, t: Tool, active: bool) -> egui::Response {
     let tip = match t {
         Tool::Trim => tr("Ritaglia le sezioni di tracciati facendo clic (⌘K)\nTieni premuto ⌘ mentre fai clic per impedire l'unione automatica del risultato\nTieni premuto Maiusc per spostare il tratto sul livello selezionato"),
         Tool::Barcode => tr("Crea codice a barre: fai clic e trascina per crearlo e dimensionarlo"),
+        // the original's Modifica nodi tooltip lists its keys (picture 23)
+        Tool::Nodes => tr("Modifica nodi\nS  Leviga nodo o linea\nL  Converti curva in linea\nC  Converti nodo in angolo\nD  Elimina nodo o linea\nI  Inserisci punto nodo\nM  Inserisci nodo nel punto medio\nB  Interrompi forma in un punto\nA  Allinea la selezione"),
         _ => tool_it(t),
     };
     resp.on_hover_text(tip)
@@ -1645,6 +1670,8 @@ fn paint_tool_icon(p: &egui::Painter, c: Pos2, t: Tool, col: Color32, k: f32) {
             p.line_segment([o(0.0, -11.0), o(0.0, 11.0)], Stroke::new(1.2, col));
             p.circle_filled(c, 2.0 * k, Color32::from_rgb(90, 210, 110));
         }
+        Tool::StartPoint => crate::shapetools::paint_icon(p, c, false, col, k),
+        Tool::Fillet => crate::shapetools::paint_icon(p, c, true, col, k),
         Tool::Tabs => {
             p.rect_stroke(Rect::from_center_size(c, vec2(18.0, 14.0) * k), 1.0, st, StrokeKind::Middle);
             p.line_segment([o(-3.0, -7.0), o(3.0, -7.0)], Stroke::new(3.0, crate::theme::p().canvas_out));
@@ -1813,55 +1840,60 @@ fn arrange_icon(ui: &mut egui::Ui, kind: ArrangeIcon, tip: &str) -> bool {
 
 fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 2.0;
-    if gated(app, ui, "group", |ui| arrange_icon(ui, ArrangeIcon::Group, tr("Raggruppa (⌘G)"))) {
-        app.group();
-    }
-    if gated(app, ui, "ungroup", |ui| arrange_icon(ui, ArrangeIcon::Ungroup, tr("Separa (⇧⌘G)"))) {
-        app.ungroup();
-    }
-    ui.separator();
-    let aligns = [
-        (0u8, tr("Allinea a sinistra (all'ultimo selezionato)")),
-        (4, tr("Allinea centri orizzontali")),
-        (1, tr("Allinea a destra")),
-        (2, tr("Allinea in alto")),
-        (5, tr("Allinea centri verticali")),
-        (3, tr("Allinea in basso")),
-        (6, tr("Allinea centri")),
-    ];
-    for (how, tip) in aligns {
-        if gated(app, ui, "align_0", |ui| arrange_icon(ui, ArrangeIcon::Align(how), tip)) {
-            app.align(how);
+    let shown = app.prefs.shown.clone();
+    if shown.arrange {
+        if gated(app, ui, "group", |ui| arrange_icon(ui, ArrangeIcon::Group, tr("Raggruppa (⌘G)"))) {
+            app.group();
         }
+        if gated(app, ui, "ungroup", |ui| arrange_icon(ui, ArrangeIcon::Ungroup, tr("Separa (⇧⌘G)"))) {
+            app.ungroup();
+        }
+        ui.separator();
+        let aligns = [
+            (0u8, tr("Allinea a sinistra (all'ultimo selezionato)")),
+            (4, tr("Allinea centri orizzontali")),
+            (1, tr("Allinea a destra")),
+            (2, tr("Allinea in alto")),
+            (5, tr("Allinea centri verticali")),
+            (3, tr("Allinea in basso")),
+            (6, tr("Allinea centri")),
+        ];
+        for (how, tip) in aligns {
+            if gated(app, ui, "align_0", |ui| arrange_icon(ui, ArrangeIcon::Align(how), tip)) {
+                app.align(how);
+            }
+        }
+        ui.separator();
     }
-    ui.separator();
-    if gated(app, ui, "dist_h_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, true), tr("Distribuisci spaziatura orizzontale"))) {
-        app.distribute(0, true);
-    }
-    if gated(app, ui, "dist_v_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, true), tr("Distribuisci spaziatura verticale"))) {
-        app.distribute(1, true);
-    }
-    if gated(app, ui, "dist_h_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, false), tr("Distribuisci centri orizzontali"))) {
-        app.distribute(0, false);
-    }
-    if gated(app, ui, "dist_v_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, false), tr("Distribuisci centri verticali"))) {
-        app.distribute(1, false);
-    }
-    ui.separator();
-    if gated(app, ui, "together_h", |ui| arrange_icon(ui, ArrangeIcon::Together(0), tr("Avvicina orizzontalmente"))) {
-        app.move_together(0);
-    }
-    if gated(app, ui, "together_v", |ui| arrange_icon(ui, ArrangeIcon::Together(1), tr("Avvicina verticalmente"))) {
-        app.move_together(1);
-    }
-    ui.separator();
-    // Shift keeps the proportions (queryKeyboardModifiers & ShiftModifier in 0x100715fac)
-    let shift = ui.input(|i| i.modifiers.shift);
-    if gated(app, ui, "same_w", |ui| arrange_icon(ui, ArrangeIcon::SameSize(0), tr("Stessa larghezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
-        app.make_same_size(0, shift);
-    }
-    if gated(app, ui, "same_h", |ui| arrange_icon(ui, ArrangeIcon::SameSize(1), tr("Stessa altezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
-        app.make_same_size(1, shift);
+    if shown.distribute {
+        if gated(app, ui, "dist_h_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, true), tr("Distribuisci spaziatura orizzontale"))) {
+            app.distribute(0, true);
+        }
+        if gated(app, ui, "dist_v_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, true), tr("Distribuisci spaziatura verticale"))) {
+            app.distribute(1, true);
+        }
+        if gated(app, ui, "dist_h_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, false), tr("Distribuisci centri orizzontali"))) {
+            app.distribute(0, false);
+        }
+        if gated(app, ui, "dist_v_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, false), tr("Distribuisci centri verticali"))) {
+            app.distribute(1, false);
+        }
+        ui.separator();
+        if gated(app, ui, "together_h", |ui| arrange_icon(ui, ArrangeIcon::Together(0), tr("Avvicina orizzontalmente"))) {
+            app.move_together(0);
+        }
+        if gated(app, ui, "together_v", |ui| arrange_icon(ui, ArrangeIcon::Together(1), tr("Avvicina verticalmente"))) {
+            app.move_together(1);
+        }
+        ui.separator();
+        // Shift keeps the proportions (queryKeyboardModifiers & ShiftModifier in 0x100715fac)
+        let shift = ui.input(|i| i.modifiers.shift);
+        if gated(app, ui, "same_w", |ui| arrange_icon(ui, ArrangeIcon::SameSize(0), tr("Stessa larghezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
+            app.make_same_size(0, shift);
+        }
+        if gated(app, ui, "same_h", |ui| arrange_icon(ui, ArrangeIcon::SameSize(1), tr("Stessa altezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
+            app.make_same_size(1, shift);
+        }
     }
 }
 
@@ -1885,10 +1917,21 @@ fn mirror_icon(ui: &mut egui::Ui, vertical: bool, size: egui::Vec2, tip: &str) -
 }
 
 pub fn tool_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
-    egui::Panel::left("tools").resizable(false).exact_size(54.0).frame(theme::bar_frame(crate::theme::p().bg).inner_margin(egui::Margin::symmetric(8, 8))).show(ui, |ui| {
+    // Finestra: Strumenti di creazione, Modificatori, Docking; nothing shown, no bar
+    let shown = app.prefs.shown.clone();
+    if !shown.creation && !shown.modifiers && !(shown.docking && !app.prefs.beginner_mode) {
+        app.tools_rect = None;
+        return;
+    }
+    let tools = egui::Panel::left("tools").resizable(false).exact_size(54.0).frame(theme::bar_frame(crate::theme::p().bg).inner_margin(egui::Margin::symmetric(8, 8))).show(ui, |ui| {
+        // a short window: the bar scrolls instead of cutting its last buttons off
+        egui::ScrollArea::vertical().id_salt("tools_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            for t in [Tool::Select, Tool::Line, Tool::Rect, Tool::Trim, Tool::Text, Tool::Barcode, Tool::Measure, Tool::PositionLaser, Tool::Tabs] {
+            for t in [Tool::Select, Tool::Line, Tool::Rect, Tool::Nodes, Tool::Trim, Tool::Text, Tool::Barcode, Tool::Measure, Tool::PositionLaser, Tool::Tabs] {
+                if !shown.creation {
+                    break;
+                }
                 if t == Tool::Rect {
                     shapes_button(app, ui);
                     continue;
@@ -1898,40 +1941,53 @@ pub fn tool_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     app.line_pts.clear();
                 }
             }
-            ui.separator();
+            // the start point and corner tools (pictures 42-43)
+            if shown.creation {
+                ui.separator();
+                for (t, fillet) in [(Tool::StartPoint, false), (Tool::Fillet, true)] {
+                    let active = app.tool == t;
+                    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
+                    let p = ui.painter();
+                    if active {
+                        p.rect_filled(rect, 6.0, Color32::from_rgb(120, 52, 18));
+                        p.rect_stroke(rect, 6.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 4.0, crate::theme::p().btn_hover);
+                    }
+                    crate::shapetools::paint_icon(p, rect.center(), fillet, if active { Color32::WHITE } else { crate::theme::p().icon }, 1.0);
+                    let tip = if fillet {
+                        tr("Fai clic sugli angoli per arrotondarli (su un angolo arrotondato: con lo stesso raggio torna com'era, con un altro raggio cambia)")
+                    } else {
+                        tr("Imposta il punto iniziale della forma (⇧ + Fai clic per invertire la direzione, ⌘ + Fai clic per ripristinare il valore predefinito)")
+                    };
+                    if resp.on_hover_text(tip).clicked() {
+                        app.tool = t;
+                    }
+                    if fillet && active {
+                        ui.label(egui::RichText::new(tr("Raggio:")).size(11.0).color(crate::theme::p().text_dim));
+                        ui.add_sized(vec2(44.0, 20.0), crate::i18n::dv(&mut app.fillet_radius).speed(0.1).range(0.01..=1000.0).max_decimals(2));
+                    }
+                }
+            }
+            if shown.creation && shown.modifiers {
+                ui.separator();
+            }
             let offset_open = app.offset_open;
+            if shown.modifiers {
             if gated(app, ui, "offset", |ui| offset_icon(ui, offset_open, tr("Offset (crea un contorno a distanza dalle forme selezionate)"))) {
                 app.open_offset();
             }
             combine_button(app, ui);
-            if gated(app, ui, "mirror_h", |ui| mirror_icon(ui, false, vec2(36.0, 30.0), tr("Specchia orizzontalmente"))) {
-                app.mirror(true);
-            }
-            if gated(app, ui, "mirror_v", |ui| mirror_icon(ui, true, vec2(36.0, 30.0), tr("Specchia verticalmente"))) {
-                app.mirror(false);
-            }
             if gated(app, ui, "rot_cw", |ui| small_icon(ui, "⟳", tr("Ruota 90° in senso orario"))) {
                 app.rotate_sel(-90.0);
             }
-            // "Modalità principiante": the alignment buttons stay hidden
-            if app.prefs.beginner_mode {
-                return;
             }
-            ui.separator();
-            if gated(app, ui, "align_0", |ui| small_icon(ui, "⇤", tr("Allinea a sinistra"))) {
-                app.align(0);
-            }
-            if gated(app, ui, "align_1", |ui| small_icon(ui, "⇥", tr("Allinea a destra"))) {
-                app.align(1);
-            }
-            if gated(app, ui, "align_2", |ui| small_icon(ui, "⏶", tr("Allinea in alto"))) {
-                app.align(2);
-            }
-            if gated(app, ui, "align_3", |ui| small_icon(ui, "⏷", tr("Allinea in basso"))) {
-                app.align(3);
-            }
+            // mirror and align live in the top bar only (the person asked to drop the copies here)
+        });
         });
     });
+    // where the bar is, so the node toolbar can float beside it
+    app.tools_rect = Some(tools.response.rect);
 }
 
 // ---------------------------------------------------------------- right docks
@@ -1960,12 +2016,27 @@ pub const RIGHT_WIDTH_MIN: f32 = 380.0;
 pub const RIGHT_WIDTH_MAX: f32 = 1100.0;
 
 pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
+    // Finestra: F12 hides the side panels; with none of them shown there is no panel
+    let tabs = crate::windowmenu::visible_tabs(app);
+    if !app.prefs.shown.side_panels || (!app.prefs.shown.cuts && tabs.is_empty()) {
+        return;
+    }
+    if !tabs.is_empty() && !tabs.contains(&app.right_tab) {
+        app.right_tab = tabs[0];
+    }
     let max_w = RIGHT_WIDTH_MAX.min((ui.available_width() - 260.0).max(RIGHT_WIDTH_MIN));
     let panel = egui::Panel::right("docks").resizable(true);
     // Reset to Default Layout (ResetWindowLayout 0x100c43d24 → ResetRightDockLayout 0x100c3f600
     // restores the dock state saved at start-up): force the default width for one frame.
     let panel = if std::mem::take(&mut app.reset_layout) {
         app.right_tab = RightTab::Laser;
+        // "Reimposta layout predefinito": every bar and panel back
+        app.prefs.shown = Default::default();
+        if app.screenshot.is_none() {
+            app.prefs.save();
+        }
+        crate::prefs::set_current(&app.prefs);
+        app.menu_dirty = true;
         panel.exact_size(RIGHT_WIDTH_DEFAULT.min(max_w))
     } else {
         panel.default_size(app.right_width.min(max_w)).size_range(RIGHT_WIDTH_MIN..=max_w)
@@ -1973,8 +2044,13 @@ pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
     let resp = panel
         .frame(egui::Frame::new().fill(crate::theme::p().panel).stroke(Stroke::new(1.0, crate::theme::p().line)))
         .show(ui, |ui| {
-        cuts_dock(app, ui);
-        ui.add_space(6.0);
+        if app.prefs.shown.cuts {
+            cuts_dock(app, ui);
+            ui.add_space(6.0);
+        }
+        if tabs.is_empty() {
+            return;
+        }
         theme::dock_header(ui, match app.right_tab {
             RightTab::Laser => tr("Laser"),
             RightTab::Library => tr("Libreria dei materiali"),
@@ -1991,7 +2067,7 @@ pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
                     app.right_tab = RightTab::Laser;
                 }
                 for (t, l) in [(RightTab::Laser, tr("Laser")), (RightTab::Library, tr("Libreria dei materiali")), (RightTab::Move, tr("Sposta")), (RightTab::Console, tr("Console")), (RightTab::Shape, tr("Forma")), (RightTab::VarText, tr("Testo variabile"))] {
-                    if beginner && t == RightTab::Console {
+                    if (beginner && t == RightTab::Console) || !tabs.contains(&t) {
                         continue;
                     }
                     ui.selectable_value(&mut app.right_tab, t, l);
@@ -2500,7 +2576,7 @@ fn shape_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
             Geometry::Polygon { .. } => tr("Poligono"),
             Geometry::Star { middle: None, .. } => tr("Stella"),
             Geometry::Star { .. } => tr("Stella doppia"),
-            Geometry::Path { .. } => tr("Percorso"),
+            Geometry::Path { .. } | Geometry::Curves { .. } => tr("Percorso"),
             Geometry::Text { .. } => tr("Testo"),
             Geometry::Image { .. } => tr("Immagine"),
         });
@@ -2553,6 +2629,11 @@ fn shape_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
                 ui.end_row();
             }
             Geometry::Path { subpaths } => {
+                ui.label(tr("Sotto-percorsi"));
+                ui.label(format!("{}", subpaths.len()));
+                ui.end_row();
+            }
+            Geometry::Curves { subpaths } => {
                 ui.label(tr("Sotto-percorsi"));
                 ui.label(format!("{}", subpaths.len()));
                 ui.end_row();

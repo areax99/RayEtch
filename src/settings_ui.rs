@@ -72,7 +72,7 @@ fn editor_tab(ui: &mut egui::Ui, p: &mut Prefs, updates: &mut bool) {
             opt(ui, &mut p.save_move_rotate_scale_switches, tr("Salva lo stato degli interruttori Sposta / Ruota / Scala"), true);
             opt(ui, &mut p.load_default_layer_settings, tr("Carica le impostazioni di livello predefinite su nuovo o riavvia"), true);
             opt(ui, &mut p.select_after_drawing, tr("Passa alla modalità Seleziona dopo aver disegnato una forma"), true);
-            opt(ui, &mut p.show_page_tabs, tr("Mostra le linguette di selezione delle pagine"), false);
+            opt(ui, &mut p.show_page_tabs, tr("Mostra le linguette di selezione delle pagine"), true);
             // RayEtch sends nothing: shown off and greyed
             ui.add_enabled_ui(false, |ui| {
                 switch(ui, &mut p.send_usage_data, tr("Invia dati di utilizzo anonimi"))

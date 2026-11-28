@@ -21,6 +21,10 @@ pub struct NodeEdit {
     pub shape: Option<u64>,
     pub picked: Option<(usize, usize)>,
     pub dragging: bool,
+    /// the node toolbar's mode (curves.rs)
+    pub mode: crate::curves::NodeMode,
+    /// what a drag moves
+    pub grab: Option<crate::curves::Grab>,
 }
 
 /// A warp in progress: the shapes as they were (world outlines), their box, and the control
@@ -474,129 +478,6 @@ impl RayEtch {
         }
     }
 
-    /// Modifica nodi: Canc removes the picked node (an outline keeps at least two).
-    pub fn delete_node(&mut self) {
-        let Some(id) = self.node_edit.shape else { return };
-        let Some((pi, ni)) = self.node_edit.picked else { return };
-        let Some(s) = self.doc.shapes.iter().find(|s| s.id == id) else { return };
-        let mut paths = s.geom.local_paths();
-        let Some(p) = paths.get_mut(pi) else { return };
-        if p.pts.len() <= 2 || ni >= p.pts.len() {
-            return;
-        }
-        self.checkpoint_now();
-        p.pts.remove(ni);
-        if p.closed && p.pts.len() < 3 {
-            p.closed = false;
-        }
-        if let Some(s) = self.doc.shapes.iter_mut().find(|s| s.id == id) {
-            s.geom = Geometry::Path { subpaths: paths };
-            s.barcode = None;
-        }
-        self.node_edit.picked = None;
-        self.dirty = true;
-    }
-}
-
-/// Modifica nodi on the canvas: click a shape to show its nodes; drag a node to move it,
-/// double-click an outline to add a node there, Canc removes the picked node.
-pub fn canvas_nodes(app: &mut RayEtch, resp: &egui::Response, painter: &egui::Painter, xf: &Xf, hover: Option<Pos2>, tol: f64) {
-    let raw = hover.map(|h| xf.to_world(h));
-    let node_at = |app: &RayEtch, pos: Pos2| -> Option<(usize, usize)> {
-        let s = app.doc.shapes.iter().find(|s| Some(s.id) == app.node_edit.shape)?;
-        for (pi, p) in s.world_paths().iter().enumerate() {
-            for (ni, q) in p.pts.iter().enumerate() {
-                if xf.to_screen(*q).distance(pos) <= NODE_GRAB_PX {
-                    return Some((pi, ni));
-                }
-            }
-        }
-        None
-    };
-    if resp.drag_started_by(egui::PointerButton::Primary) {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if let Some(hit) = node_at(app, pos) {
-                app.checkpoint_now();
-                app.node_edit.picked = Some(hit);
-                app.node_edit.dragging = true;
-            }
-        }
-    }
-    if app.node_edit.dragging && resp.dragged_by(egui::PointerButton::Primary) {
-        if let (Some(id), Some((pi, ni)), Some(pos)) = (app.node_edit.shape, app.node_edit.picked, resp.interact_pointer_pos()) {
-            let w = xf.to_world(pos);
-            if let Some(s) = app.doc.shapes.iter_mut().find(|s| s.id == id) {
-                let l = s.to_local(w);
-                let mut paths = s.geom.local_paths();
-                if let Some(q) = paths.get_mut(pi).and_then(|p| p.pts.get_mut(ni)) {
-                    *q = l;
-                }
-                s.geom = Geometry::Path { subpaths: paths };
-                s.barcode = None;
-                app.dirty = true;
-            }
-        }
-    }
-    if resp.drag_stopped_by(egui::PointerButton::Primary) {
-        app.node_edit.dragging = false;
-    }
-    if resp.double_clicked() {
-        // a new node where the outline was double-clicked
-        if let (Some(id), Some(p)) = (app.node_edit.shape, raw) {
-            if let Some(s) = app.doc.shapes.iter().find(|s| s.id == id).cloned() {
-                let world = s.world_paths();
-                let mut best: Option<(usize, usize, f64)> = None;
-                for (pi, pl) in world.iter().enumerate() {
-                    let n = pl.pts.len();
-                    let segs = if pl.closed { n } else { n.saturating_sub(1) };
-                    for i in 0..segs {
-                        let d = dist_seg(p, pl.pts[i], pl.pts[(i + 1) % n]);
-                        if d <= tol && best.is_none_or(|b| d < b.2) {
-                            best = Some((pi, i, d));
-                        }
-                    }
-                }
-                if let Some((pi, i, _)) = best {
-                    app.checkpoint_now();
-                    let mut paths = s.geom.local_paths();
-                    paths[pi].pts.insert(i + 1, s.to_local(closest_on_line(world[pi].pts[i], world[pi].pts[(i + 1) % world[pi].pts.len()], p)));
-                    if let Some(sm) = app.doc.shapes.iter_mut().find(|q| q.id == id) {
-                        sm.geom = Geometry::Path { subpaths: paths };
-                        sm.barcode = None;
-                    }
-                    app.node_edit.picked = Some((pi, i + 1));
-                    app.dirty = true;
-                }
-            }
-        }
-    } else if resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if let Some(hit) = node_at(app, pos) {
-                app.node_edit.picked = Some(hit);
-            } else if let Some(p) = raw {
-                let hit = crate::canvas::hit_test(app, p, tol).filter(|id| app.doc.shapes.iter().any(|s| s.id == *id && !matches!(s.geom, Geometry::Image { .. })));
-                app.node_edit = NodeEdit { shape: hit, picked: None, dragging: false };
-                app.selection = hit.into_iter().collect();
-            }
-        }
-    }
-    // the nodes
-    if let Some(s) = app.doc.shapes.iter().find(|s| Some(s.id) == app.node_edit.shape) {
-        let accent = Color32::from_rgb(255, 140, 40);
-        for (pi, p) in s.world_paths().iter().enumerate() {
-            for (ni, q) in p.pts.iter().enumerate() {
-                let c = xf.to_screen(*q);
-                let r = egui::Rect::from_center_size(c, egui::vec2(7.0, 7.0));
-                if app.node_edit.picked == Some((pi, ni)) {
-                    painter.rect_filled(r, 0.0, accent);
-                } else {
-                    painter.rect_filled(r, 0.0, Color32::WHITE);
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Middle);
-                }
-            }
-        }
-    }
-    app.status = tr("Modifica nodi: trascina un nodo · doppio clic sul contorno aggiunge un nodo · Canc lo elimina").into();
 }
 
 /// The warp on the canvas: drag the control points; the shapes follow.

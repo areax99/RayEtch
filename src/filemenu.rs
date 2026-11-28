@@ -469,6 +469,7 @@ pub fn language_rows() -> Vec<FileRow> {
 }
 
 /// Finestra › Tema: the same choice as Impostazioni › Tema dell'applicazione.
+#[allow(dead_code)]
 pub fn theme_rows(cur: crate::prefs::AppTheme) -> Vec<FileRow> {
     use crate::prefs::AppTheme;
     let mark = |on: bool, l: &str| if on { format!("✓ {l}") } else { format!("    {l}") };

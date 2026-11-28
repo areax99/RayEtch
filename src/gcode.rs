@@ -348,7 +348,14 @@ fn bbox_of(pl: &Polyline) -> BBox {
 }
 
 /// Order polylines: nearest next start, but never cut a shape before the shapes inside it.
-fn order_paths(mut paths: Vec<Polyline>, mut pos: P2, optimize: bool) -> Vec<Polyline> {
+#[cfg(test)]
+fn order_paths(paths: Vec<Polyline>, pos: P2, optimize: bool) -> Vec<Polyline> {
+    let fixed = vec![false; paths.len()];
+    order_paths_fixed(paths, &fixed, pos, optimize)
+}
+
+/// As order_paths; a fixed path (its start set by the person) is entered only at its own start.
+fn order_paths_fixed(mut paths: Vec<Polyline>, fixed: &[bool], mut pos: P2, optimize: bool) -> Vec<Polyline> {
     if !optimize {
         return paths;
     }
@@ -371,7 +378,12 @@ fn order_paths(mut paths: Vec<Polyline>, mut pos: P2, optimize: bool) -> Vec<Pol
                 }
             }
             let pl = &paths[i];
-            if pl.closed {
+            if fixed.get(i).copied().unwrap_or(false) {
+                let d = dist(pos, pl.pts[0]);
+                if best.is_none_or(|b| d < b.3) {
+                    best = Some((i, 0, false, d));
+                }
+            } else if pl.closed {
                 for (k, p) in pl.pts.iter().enumerate() {
                     let d = dist(pos, *p);
                     if best.is_none_or(|b| d < b.3) {
@@ -1045,22 +1057,35 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
             job.sections.push((layer, pass + 1, passes, job.moves.len()));
             match mode {
                 CutMode::Line => {
-                    let paths: Vec<Polyline> = layer_shapes
-                        .iter()
-                        .filter(|s| !matches!(s.geom, Geometry::Image { .. }))
-                        .flat_map(|s| s.world_paths())
-                        .filter(|p| p.pts.len() > 1)
-                        // "Tolleranza curva (mm)" (Impostazioni > Importa/Esporta): points that bend the
-                        // line by less than this are dropped
-                        .map(|p| simplify(p, crate::prefs::with(|q| q.curve_tolerance)))
-                        .collect();
+                    // "Tolleranza curva (mm)" (Impostazioni > Importa/Esporta): points that bend the
+                    // line by less than this are dropped. A start point set with the start-point tool
+                    // (or a reversed direction) is kept: such a path is marked fixed
+                    let tol = crate::prefs::with(|q| q.curve_tolerance);
+                    let mut fixed: Vec<bool> = Vec::new();
+                    let mut paths: Vec<Polyline> = Vec::new();
+                    for s in layer_shapes.iter().filter(|s| !matches!(s.geom, Geometry::Image { .. })) {
+                        for (i, p) in s.world_paths().into_iter().enumerate() {
+                            if p.pts.len() < 2 {
+                                continue;
+                            }
+                            let p = simplify(p, tol);
+                            let frac = s.start.filter(|st| st.0 == i).map(|st| st.1);
+                            if frac.is_some() || s.reversed {
+                                paths.push(crate::shapetools::apply_start(&p, frac, s.reversed));
+                                fixed.push(true);
+                            } else {
+                                paths.push(p);
+                                fixed.push(false);
+                            }
+                        }
+                    }
                     let rings: Vec<Polyline> = paths.iter().filter(|p| p.closed).cloned().collect();
                     let manual: Vec<P2> = if cs.tabs_enabled && cs.manual_tabs {
                         layer_shapes.iter().flat_map(|s| s.tab_points()).collect()
                     } else {
                         Vec::new()
                     };
-                    for pl in order_paths(paths, pos, opts.optimize) {
+                    for pl in order_paths_fixed(paths, &fixed, pos, opts.optimize) {
                         line_path(&pl, &rings, cs, layer, &manual, &mut job.moves);
                         pos = job.moves.last().unwrap().to;
                     }

@@ -38,6 +38,10 @@ pub enum Tool {
     Measure,
     PositionLaser,
     Tabs,
+    /// "Imposta il punto iniziale della forma" (picture 43)
+    StartPoint,
+    /// "Arrotonda angoli" (picture 42)
+    Fillet,
 }
 
 /// The shapes in the tool bar's shapes menu, in the original's order
@@ -320,6 +324,12 @@ pub struct RayEtch {
     pub focus_text_at: Option<usize>,
     /// the text toolbar's options for new texts (and the selected one)
     pub text_style: crate::text::TextStyle,
+    /// "Radius:" under the corner tool, mm
+    pub fillet_radius: f64,
+    /// the left tool bar's place on screen (the node toolbar floats beside it)
+    pub tools_rect: Option<egui::Rect>,
+    /// a page tab being renamed: (page, name typed so far)
+    pub page_rename: Option<(usize, String)>,
     /// Width/height scale boxes in % (QXY_ValueChanged 0x100c540e0: factor = value / 100).
     pub scale_pct: [f64; 2],
     pub status: String,
@@ -685,6 +695,9 @@ impl RayEtch {
             text_caret: None,
             focus_text_at: None,
             text_style: Default::default(),
+            fillet_radius: crate::shapetools::DEFAULT_RADIUS,
+            tools_rect: None,
+            page_rename: None,
             scale_pct: [100.0, 100.0],
             status: tr("Pronto").into(),
             screenshot: screenshot.map(|path| ScreenshotState { path, frames: 0, requested: false, image: Arc::new(Mutex::new(None)) }),
@@ -2315,6 +2328,8 @@ impl eframe::App for RayEtch {
         crate::panels::status_bar(self, ui);
         crate::panels::palette_bar(self, ui);
         crate::panels::tool_bar(self, ui);
+        // Modifica nodi: its toolbar beside the tools (pictures 24-32)
+        crate::curves::node_toolbar(self, ui);
         crate::panels::right_panel(self, ui);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::p().canvas_out)).show(ui, |ui| {
             crate::canvas::canvas(self, ui);
@@ -2409,6 +2424,25 @@ impl RayEtch {
         }
         if menu_keys && sc(Modifiers::ALT, Key::P) {
             self.open_preview();
+        }
+        // the Finestra menu's keys (reference picture 41)
+        if menu_keys && sc(cmd_shift, Key::A) {
+            crate::windowmenu::zoom_to_selection(self);
+        }
+        if menu_keys && sc(cmd, Key::Num0) {
+            self.view.fit_pending = true;
+        }
+        if menu_keys && (sc(cmd, Key::Plus) || sc(cmd, Key::Equals)) {
+            crate::canvas::zoom_relative(self, crate::canvas::ZOOM_IN_FACTOR);
+        }
+        if menu_keys && sc(cmd, Key::Minus) {
+            crate::canvas::zoom_relative(self, crate::canvas::ZOOM_OUT_FACTOR);
+        }
+        if menu_keys && sc(Modifiers::ALT | Modifiers::SHIFT, Key::W) {
+            crate::windowmenu::run(self, ctx, "toggle_fill");
+        }
+        if menu_keys && sc(Modifiers::NONE, Key::F12) {
+            crate::windowmenu::run(self, ctx, "toggle_docks");
         }
         if typing {
             return;
@@ -2585,7 +2619,7 @@ impl RayEtch {
         }
         let (del, esc, enter) = ctx.input(|i| (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
         if del && self.tool == Tool::Nodes {
-            self.delete_node();
+            self.delete_picked_node();
         } else if del {
             self.delete_selection();
         }

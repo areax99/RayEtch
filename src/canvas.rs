@@ -851,7 +851,24 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                 finish_line(app, false);
             }
         }
-        Tool::Nodes => crate::toolsmenu::canvas_nodes(app, &resp, &painter, &xf, hover, tol),
+        Tool::Nodes => crate::curves::canvas_nodes(app, &resp, &painter, &xf, hover, tol),
+        Tool::StartPoint => {
+            if resp.clicked()
+                && let Some(p) = cursor
+            {
+                app.set_start_point(p, &xf, mods.shift, mods.command);
+            }
+            app.status = crate::i18n::tr("Imposta il punto iniziale della forma (⇧ + Fai clic per invertire la direzione, ⌘ + Fai clic per ripristinare il valore predefinito)").into();
+        }
+        Tool::Fillet => {
+            if resp.clicked()
+                && let Some(p) = cursor
+            {
+                let r = app.fillet_radius;
+                app.round_corner(p, &xf, r);
+            }
+
+        }
         Tool::Warp => crate::toolsmenu::canvas_warp(app, &resp, &painter, &xf),
         Tool::Tangent => crate::toolsmenu::canvas_tangent(app, &resp, &painter, &xf, hover, tol),
         Tool::TwoPoint => crate::organize::canvas_two_point(app, &resp, &painter, &xf, hover),
@@ -1105,7 +1122,9 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         let col = display_color(s.layer);
         // "Disegno a DPI elevato": hairlines half as thick, for finer detail
         let thin = if app.prefs.high_dpi_workspace { 0.5 } else { 1.0 };
-        let stroke = Stroke::new(if selected { 1.5 } else { 1.0 } * thin, col);
+        // Finestra › Stile visualizzazione: "Spesso" draws outlines twice as wide
+        let thick = if app.prefs.thick_lines { 2.0 } else { 1.0 };
+        let stroke = Stroke::new(if selected { 1.5 } else { 1.0 } * thin * thick, col);
         let paths = s.world_paths();
         if matches!(s.geom, Geometry::Image { .. }) && !selected {
             continue;
@@ -1265,6 +1284,17 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         crate::measure::draw(app, &painter, &xf);
         let now = ctx.input(|i| i.time);
         crate::editops::draw_flash(app, &painter, &xf, now);
+    }
+    // Modifica nodi: nodes and handles over the shapes
+    if app.tool == Tool::Nodes {
+        crate::curves::draw_nodes(app, &painter, &xf);
+    }
+    // the start of every outline and its direction, while setting start points
+    if app.tool == Tool::StartPoint {
+        crate::shapetools::draw_starts(app, &painter, &xf);
+    }
+    if app.tool == Tool::Fillet {
+        crate::shapetools::draw_corners(app, &painter, &xf);
     }
 
     // laser head position

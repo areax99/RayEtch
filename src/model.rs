@@ -603,6 +603,8 @@ pub enum Geometry {
     /// a dual star (`middle` Some) has a third ring at `middle` × radius.
     Star { points: u32, rx: f64, ry: f64, inner: f64, middle: Option<f64> },
     Path { subpaths: Vec<Polyline> },
+    /// Outlines of straight lines and Bézier curves (Modifica nodi: curves.rs)
+    Curves { subpaths: Vec<crate::curves::BezPath> },
     Text {
         text: String,
         size: f64,
@@ -640,6 +642,13 @@ pub struct Shape {
     /// "Blocca le forme selezionate": a locked shape isn't moved, scaled or turned.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// "Imposta il punto iniziale della forma": (path index, fraction of its length) where the cut
+    /// starts; None: wherever the job's order picks
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<(usize, f64)>,
+    /// the start-point tool's ⇧+click: cut the outline the other way round
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -791,6 +800,7 @@ impl Geometry {
             }
             Geometry::Star { points, rx, ry, inner, middle } => vec![Polyline { pts: star_pts(*points, *rx, *ry, *inner, *middle), closed: true }],
             Geometry::Path { subpaths } => subpaths.clone(),
+            Geometry::Curves { subpaths } => subpaths.iter().map(|p| p.flatten()).collect(),
             Geometry::Text { outline, .. } => outline.clone(),
             Geometry::Image { w, h, .. } => {
                 let hw = w / 2.0;
@@ -804,7 +814,7 @@ impl Geometry {
 
 impl Shape {
     pub fn new(id: u64, geom: Geometry, layer: usize, x: f64, y: f64) -> Self {
-        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false }
+        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false, start: None, reversed: false }
     }
 
     /// World positions of the manual tabs.
@@ -976,6 +986,11 @@ pub struct Document {
     /// "Mostra note": the project's notes, and whether they open with the file.
     pub notes: String,
     pub show_notes_on_open: bool,
+    /// Pages (pages.rs): the project's pages and the one shown (its shapes are `shapes`)
+    #[serde(default)]
+    pub pages: Vec<crate::pages::Page>,
+    #[serde(default)]
+    pub page: usize,
 }
 
 /// What a project remembers of the Laser panel; None = not saved with it.
@@ -1000,7 +1015,7 @@ impl Default for Document {
                 c
             })
             .collect();
-        Document { shapes: Vec::new(), layers, layer_order: Vec::new(), next_id: 1, device: Device::default(), job_state: SavedJobState::default(), vars: Default::default(), notes: String::new(), show_notes_on_open: false }
+        Document { shapes: Vec::new(), layers, layer_order: Vec::new(), next_id: 1, device: Device::default(), job_state: SavedJobState::default(), vars: Default::default(), notes: String::new(), show_notes_on_open: false, pages: Vec::new(), page: 0 }
     }
 }
 
