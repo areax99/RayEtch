@@ -113,7 +113,9 @@ fn main() -> eframe::Result<()> {
 /// drawing on the processor is refused there, as the system's OpenGL is the better fallback.
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{WgpuSetup, wgpu};
-    let mut cfg = eframe::egui_wgpu::WgpuConfiguration::default();
+    // one frame queued, not two: what the mouse does shows a frame sooner. Felt most on slow
+    // drawing (a virtual machine, the processor drawing for an old card), where a frame is long.
+    let mut cfg = eframe::egui_wgpu::WgpuConfiguration::default().with_surface_config(eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY);
     if let WgpuSetup::CreateNew(ref mut new) = cfg.wgpu_setup {
         if cfg!(windows) {
             new.instance_descriptor.backends = wgpu::Backends::DX12;
@@ -143,7 +145,26 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     cfg
 }
 
+/// Which card draws the window, as the About page names it (a slow window in a virtual
+/// machine is usually the processor drawing: "Microsoft Basic Render Driver" or "llvmpipe").
+pub static GRAPHICS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn graphics_name(cc: &eframe::CreationContext<'_>) -> String {
+    if let Some(rs) = cc.wgpu_render_state.as_ref() {
+        let i = rs.adapter.get_info();
+        return format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type);
+    }
+    if let Some(gl) = cc.gl.as_ref() {
+        use eframe::glow::HasContext;
+        // SAFETY: plain string queries on the context eframe just made current
+        let (r, v) = unsafe { (gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
+        return format!("{r} (OpenGL {v})");
+    }
+    String::new()
+}
+
 fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::PathBuf>, open_file: Option<std::path::PathBuf>) -> app::RayEtch {
+    let _ = GRAPHICS.set(graphics_name(cc));
     {
         {
             let mut a = app::RayEtch::new(cc, screenshot);

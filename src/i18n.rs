@@ -1672,6 +1672,8 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Elimina la pagina corrente", ["Delete the current page", "Eliminar la página actual", "Aktuelle Seite löschen", "Supprimer la page actuelle"]),
     ("Fai clic per mostrare la pagina, doppio clic per rinominarla", ["Click to show the page, double-click to rename it", "Haz clic para mostrar la página, doble clic para renombrarla", "Klicken zeigt die Seite, Doppelklick benennt sie um", "Cliquez pour afficher la page, double-cliquez pour la renommer"]),
     ("Pagina {}", ["Page {}", "Página {}", "Seite {}", "Page {}"]),
+    // graphics card (About)
+    ("Grafica:", ["Graphics:", "Gráficos:", "Grafik:", "Graphismes :"]),
 ];
 
 #[cfg(test)]

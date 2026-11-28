@@ -3665,6 +3665,12 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(tr("Compilato il:")).strong());
                 ui.label(format!("{} UTC", env!("RAYETCH_BUILD_UTC")));
             });
+            if let Some(g) = crate::GRAPHICS.get().filter(|g| !g.is_empty()) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(tr("Grafica:")).strong());
+                    ui.label(g.as_str());
+                });
+            }
             ui.add_space(6.0);
             ui.label(tr("Licenza open source Apache 2.0: libero da usare, copiare e modificare. Nessuna prova a tempo, nessuna attivazione."));
             ui.label(egui::RichText::new(tr("Controller supportati: GRBL (G-code via porta seriale).")).color(crate::theme::p().text_dim));
