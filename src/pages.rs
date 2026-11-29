@@ -18,15 +18,23 @@ pub struct Page {
     pub shapes: Vec<Shape>,
 }
 
-fn default_name(i: usize) -> String {
-    trf("Pagina {}", &[&(i + 1)])
+/// A page without a name of its own: it shows "Pagina 2" in the language in use, numbered by
+/// its place. Projects saved before kept that text in the language of the moment: those names
+/// ("Pagina 1", "Page 1", "Página 1", "Seite 1") count as no name too, so they follow the language.
+fn unnamed(p: &Page) -> bool {
+    let n = p.name.trim();
+    n.is_empty() || ["Pagina ", "Page ", "Página ", "Seite "].iter().any(|w| n.strip_prefix(w).is_some_and(|d| d.parse::<usize>().is_ok()))
+}
+
+pub fn page_name(p: &Page, i: usize) -> String {
+    if unnamed(p) { trf("Pagina {}", &[&(i + 1)]) } else { p.name.clone() }
 }
 
 impl Document {
     /// Every project has at least one page.
     pub fn ensure_pages(&mut self) {
         if self.pages.is_empty() {
-            self.pages.push(Page { name: default_name(0), shapes: Vec::new() });
+            self.pages.push(Page { name: String::new(), shapes: Vec::new() });
         }
         self.page = self.page.min(self.pages.len() - 1);
     }
@@ -62,8 +70,7 @@ impl RayEtch {
         self.checkpoint_now();
         self.doc.ensure_pages();
         let at = self.doc.page + 1;
-        let name = default_name(self.doc.pages.len());
-        self.doc.pages.insert(at, Page { name, shapes: Vec::new() });
+        self.doc.pages.insert(at, Page { name: String::new(), shapes: Vec::new() });
         // the inserted page sits after the shown one: the shown page's index is unchanged
         self.doc.show_page(at);
         self.after_page_change();
@@ -91,7 +98,9 @@ impl RayEtch {
             }
         }
         let at = self.doc.page + 1;
-        let name = trf("{} (copia)", &[&self.doc.pages[self.doc.page].name]);
+        // a page with a name of its own gives "Nome (copia)"; an unnamed one an unnamed copy
+        let src = &self.doc.pages[self.doc.page];
+        let name = if unnamed(src) { String::new() } else { trf("{} (copia)", &[&src.name]) };
         self.doc.pages.insert(at, Page { name, shapes: copy });
         self.doc.show_page(at);
         self.after_page_change();
@@ -167,7 +176,7 @@ pub fn page_tabs(app: &mut RayEtch, ui: &mut egui::Ui) {
         }
         ui.add_space(6.0);
         // the tabs, last first (right to left), in a strip that scrolls when there are many
-        let names: Vec<String> = app.doc.pages.iter().map(|p| p.name.clone()).collect();
+        let names: Vec<String> = app.doc.pages.iter().enumerate().map(|(i, p)| page_name(p, i)).collect();
         let mut go: Option<usize> = None;
         egui::ScrollArea::horizontal().id_salt("page_tabs").max_width(420.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             // the parent row runs right to left: the tabs themselves read left to right
@@ -183,7 +192,7 @@ pub fn page_tabs(app: &mut RayEtch, ui: &mut egui::Ui) {
                         if done {
                             let (i, n) = app.page_rename.take().unwrap();
                             let n = n.trim().to_string();
-                            if !n.is_empty() && n != app.doc.pages[i].name {
+                            if !n.is_empty() && n != page_name(&app.doc.pages[i], i) {
                                 app.checkpoint_now();
                                 app.doc.pages[i].name = n;
                                 app.dirty = true;
