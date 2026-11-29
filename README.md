@@ -1,24 +1,27 @@
 # RayEtch
 
+**Free, open-source laser cutting and engraving software for GRBL lasers — Windows, macOS and Linux.**
+A familiar, LightBurn-style workflow: design, organize layers, set power and speed, preview, and send the job to your laser.
+
+[![Latest release](https://img.shields.io/github/v/release/areax99/RayEtch?include_prereleases&label=release)](https://github.com/areax99/RayEtch/releases)
+[![Downloads](https://img.shields.io/github/downloads/areax99/RayEtch/total)](https://github.com/areax99/RayEtch/releases)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
+![Written in Rust](https://img.shields.io/badge/written%20in-Rust-orange)
+
+⬇️ **[Download the latest beta](https://github.com/areax99/RayEtch/releases)** · 🌐 [Website](https://areax99.github.io/RayEtch/) · 🐞 [Report a bug](https://github.com/areax99/RayEtch/issues)
+
+[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
+
 <p align="center">
-  <img src="assets/rayetch-overview.png" alt="RayEtch interface with the drawing canvas, layer palette, cutting settings, and laser controls" width="100%">
+  <img src="assets/rayetch-workspace.png" alt="RayEtch workspace with the drawing canvas, cuts/layers panel, laser controls and color layer palette" width="100%">
   <br>
-  <em>RayEtch workspace: drawing canvas, layer palette, cutting settings, and laser controls.</em>
+  <em>RayEtch workspace: drawing canvas, cuts/layers panel, laser controls and layer palette.</em>
 </p>
 
-**Beta**
+> **Public beta — testers wanted.** If you own a GRBL laser engraver, please try RayEtch and tell us how it works on your machine (see [Tested hardware](#tested-hardware)).
 
-[English](#english) · [Italiano](#italiano) · [Español](#español) · [Français](#français) · [Deutsch](#deutsch)
-
----
-
-## English
-
-RayEtch is a desktop application for laser cutting and engraving, with a workflow similar to LightBurn: design, organize layers, configure processing parameters, preview the job, and send it to a compatible laser.
-
-Developed in **Rust**.
-
-### Features
+## Features
 
 - **Drawing and editing:** vector shapes, text, resizing, rotation, mirroring, alignment, distribution, grouping, and undo/redo.
 - **Shape tools:** combine shapes, create offset contours, and measure distances.
@@ -31,13 +34,19 @@ Developed in **Rust**.
 - **Calibration tools:** material test grids and scan interval tests.
 - **Languages:** English, Italian, Spanish, French, and German.
 
-### Build from source
+## Installation
 
-Want to compile RayEtch yourself? See the [build guide](RELEASE-GUIDE.md) for Rust setup and build instructions for macOS, Windows, and Linux.
+Download the package for your system from the [Releases page](https://github.com/areax99/RayEtch/releases) or the [website](https://areax99.github.io/RayEtch/#downloads).
 
-### Opening RayEtch on macOS
+### Windows
 
-The macOS app is not notarized by Apple, so macOS may block it the first time you open it. Download the app from the [official Releases page](https://github.com/areax99/RayEtch/releases); the Universal version supports both Apple Silicon and Intel Macs.
+Run the installer (`-setup.exe`), or extract the portable `.zip`. Packages are available for x86-64 and ARM64.
+
+The installer is not code-signed yet, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** only if you downloaded the file from the official Releases page.
+
+### macOS
+
+The macOS app is not notarized by Apple, so macOS may block it the first time you open it. The Universal version supports both Apple Silicon and Intel Macs.
 
 1. Unzip the download and move **RayEtch.app** to **Applications**.
 2. Double-click the app. If macOS blocks it, dismiss the warning.
@@ -46,246 +55,61 @@ The macOS app is not notarized by Apple, so macOS may block it the first time yo
 
 The button is available for about one hour after the blocked launch; try opening the app again if it has disappeared. After authorization, you can normally open the app by double-clicking it. If macOS reports malware or a damaged app, do not bypass the warning; verify the download and contact the developer. See [Apple Support](https://support.apple.com/en-us/102445).
 
-### Typical workflow
+### Linux
+
+Extract the `.tar.gz` installer for your architecture (x86-64 or ARM64) and run, from the extracted folder:
+
+```sh
+sh install.sh                      # installs RayEtch for the current user, no sudo
+sh install-with-dependencies.sh    # Debian/Ubuntu, Fedora, Arch, openSUSE: also installs runtime packages (asks for sudo)
+```
+
+Run `sh uninstall.sh` from the same folder to remove it.
+
+**Serial port access:** if RayEtch cannot open your laser's USB port (`/dev/ttyUSB*` or `/dev/ttyACM*`), use the in-app option to allow laser access. It installs a udev rule, so you don't need to join the `dialout` group or log out.
+
+### Build from source
+
+Want to compile RayEtch yourself? See the [build guide](RELEASE-GUIDE.md) for Rust setup and build instructions for macOS, Windows, and Linux.
+
+## Typical workflow
 
 1. Create a design with the drawing tools or import an existing file.
 2. Organize shapes into layers and set the cutting or engraving parameters for each layer.
 3. Preview the toolpaths and estimated job time; then connect a compatible laser to frame or run the job.
 
-### Beta status and compatibility
+## Tested hardware
+
+RayEtch talks to lasers through serial **GRBL**, **GRBL-M3** and **grblHAL** controllers. Most diode laser engravers use one of these, but every machine is a little different, so this list grows with community reports.
+
+| Machine | Controller / firmware | OS | RayEtch version | Status | Notes |
+| ------- | --------------------- | -- | --------------- | ------ | ----- |
+| *Your machine here* | | | | | |
+
+✅ works · ⚠️ works with issues · ❌ doesn't work
+
+Tested RayEtch on your laser? [Open an issue](https://github.com/areax99/RayEtch/issues/new) with your machine model, controller and firmware version, operating system, RayEtch version and what worked or didn't. Ruida, Trocen and other DSP controllers are not supported at the moment.
+
+## Reporting bugs and contributing
+
+You can report a bug directly from the app or [open an issue on GitHub](https://github.com/areax99/RayEtch/issues). Please include:
+
+- RayEtch version and operating system;
+- laser machine, controller and firmware;
+- the steps to reproduce the problem and, if possible, the project or file that triggers it.
+
+Feature requests and pull requests are welcome too.
+
+## Beta status and compatibility
 
 RayEtch is in beta. Features may change, bugs may occur, and file import may not preserve every element or setting. Full compatibility with LightBurn projects, features, or hardware is not guaranteed. Processing times are estimates.
 
-### Safety
+## Safety
 
 Always check the preview, work area, speed, and power before running a job. Use suitable eye protection and ventilation, follow your machine's safety instructions, and never leave an operating laser unattended.
 
-LightBurn is a trademark of its respective owner. RayEtch is not affiliated with or endorsed by LightBurn.
-
-### License
+## License
 
 Copyright 2026 servimmagine. RayEtch is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). Third-party components remain subject to their respective licenses.
 
----
-
-## Italiano
-
-RayEtch è un'applicazione desktop per il taglio e l'incisione laser, con un flusso di lavoro simile a LightBurn: disegnare, organizzare i livelli, impostare i parametri di lavorazione, visualizzare l'anteprima e inviare il lavoro a un laser compatibile.
-
-Sviluppata in **Rust**.
-
-### Funzionalità
-
-- **Disegno e modifica:** forme vettoriali, testo, ridimensionamento, rotazione, specchiatura, allineamento, distribuzione, raggruppamento e annulla/ripeti.
-- **Strumenti per le forme:** combinazione di forme, creazione di contorni offset e misurazione delle distanze.
-- **Lavorazione per livelli:** 30 livelli di lavorazione e due livelli strumento esclusi dall'output, con impostazioni di velocità, potenza, passate e intervallo di scansione.
-- **Taglio e incisione:** modalità Linea, Riempimento, Riempimento offset e Immagine; elaborazione delle immagini a soglia, con dithering e in scala di grigi.
-- **Importazione:** SVG, DXF, formati immagine comuni e ulteriori formati vettoriali, di progetto, 3D e PCB, con livelli di supporto variabili.
-- **Progetti ed esportazione:** salvataggio e riapertura di progetti `.rayetch`; esportazione SVG e G-code.
-- **Anteprima del lavoro:** percorsi animati, spostamenti a vuoto, visualizzazione della potenza e stima dei tempi di lavorazione.
-- **Controllo laser:** collegamento seriale a controller GRBL, GRBL-M3 e grblHAL; ricerca delle periferiche, configurazione manuale, spostamenti manuali, inquadratura e avvio, pausa e arresto del lavoro.
-- **Strumenti di calibrazione:** griglie di test dei materiali e test dell'intervallo di scansione.
-- **Lingue:** inglese, italiano, spagnolo, francese e tedesco.
-
-### Compilare dai sorgenti
-
-Vuoi compilare RayEtch in autonomia? Consulta la [guida alla compilazione](RELEASE-GUIDE.md) per installare Rust e trovare le istruzioni per macOS, Windows e Linux.
-
-### Primo avvio di RayEtch su macOS
-
-L'app per macOS non è autenticata da Apple, quindi macOS potrebbe bloccarla al primo avvio. Scarica l'app dalla [pagina ufficiale delle release](https://github.com/areax99/RayEtch/releases): la versione Universal supporta sia i Mac Apple Silicon sia quelli Intel.
-
-1. Estrai lo ZIP e sposta **RayEtch.app** nella cartella **Applicazioni**.
-2. Apri l'app con un doppio clic. Se macOS la blocca, chiudi l'avviso.
-3. Apri **Impostazioni di Sistema → Privacy e Sicurezza**, scorri fino a **Sicurezza** e fai clic su **Apri comunque** accanto al messaggio relativo a RayEtch.
-4. Se richiesto, autenticati e conferma con **Apri**.
-
-Il pulsante rimane disponibile per circa un'ora dopo il tentativo bloccato: se è scomparso, prova nuovamente ad aprire l'app. Dopo l'autorizzazione, normalmente potrai aprirla con un doppio clic. Se macOS segnala malware o un'app danneggiata, non ignorare l'avviso: verifica il download e contatta lo sviluppatore. Consulta il [supporto Apple](https://support.apple.com/it-it/102445).
-
-### Flusso di lavoro tipico
-
-1. Crea un disegno con gli strumenti grafici oppure importa un file esistente.
-2. Organizza le forme nei livelli e imposta i parametri di taglio o incisione per ciascun livello.
-3. Controlla i percorsi e la stima dei tempi nell'anteprima; poi collega un laser compatibile per inquadrare o avviare il lavoro.
-
-### Stato beta e compatibilità
-
-RayEtch è in fase beta. Le funzionalità possono cambiare, possono verificarsi errori e l'importazione potrebbe non conservare tutti gli elementi o le impostazioni. Non è garantita la piena compatibilità con i progetti, le funzionalità o l'hardware supportati da LightBurn. I tempi di lavorazione sono indicativi.
-
-### Sicurezza
-
-Controllare sempre anteprima, area di lavoro, velocità e potenza prima di avviare un lavoro. Utilizzare protezioni oculari e ventilazione adeguate, seguire le istruzioni di sicurezza della macchina e non lasciare mai il laser in funzione incustodito.
-
-LightBurn è un marchio del rispettivo titolare. RayEtch non è affiliato a LightBurn né approvato da quest'ultimo.
-
-### Licenza
-
-Copyright 2026 servimmagine. RayEtch è distribuito con la [licenza Apache 2.0](LICENSE); vedere anche [NOTICE](NOTICE). I componenti di terze parti restano soggetti alle rispettive licenze.
-
----
-
-## Español
-
-RayEtch es una aplicación de escritorio para corte y grabado láser, con un flujo de trabajo similar al de LightBurn: diseñar, organizar capas, configurar los parámetros de procesamiento, previsualizar el trabajo y enviarlo a un láser compatible.
-
-Desarrollada en **Rust**.
-
-### Funciones
-
-- **Diseño y edición:** formas vectoriales, texto, cambio de tamaño, rotación, reflejo, alineación, distribución, agrupación y deshacer/rehacer.
-- **Herramientas de formas:** combinar formas, crear contornos desplazados y medir distancias.
-- **Procesamiento por capas:** 30 capas de procesamiento y dos capas de herramientas excluidas de la salida, con ajustes de velocidad, potencia, pasadas e intervalo de barrido.
-- **Corte y grabado:** modos Línea, Relleno, Relleno con desplazamiento e Imagen; procesamiento de imágenes por umbral, tramado y escala de grises.
-- **Importación:** SVG, DXF, formatos de imagen habituales y otros formatos vectoriales, de proyecto, 3D y PCB, con distintos niveles de compatibilidad.
-- **Proyectos y exportación:** guardar y abrir proyectos `.rayetch`; exportar SVG y G-code.
-- **Vista previa:** trayectorias animadas, desplazamientos sin grabado, visualización de la potencia y estimación de los tiempos de procesamiento.
-- **Control del láser:** conexión serie con controladores GRBL, GRBL-M3 y grblHAL; búsqueda de dispositivos, configuración manual, movimientos manuales, encuadre e inicio, pausa y detención del trabajo.
-- **Herramientas de calibración:** cuadrículas de prueba de materiales y pruebas del intervalo de barrido.
-- **Idiomas:** inglés, italiano, español, francés y alemán.
-
-### Compilar desde el código fuente
-
-¿Quieres compilar RayEtch por tu cuenta? Consulta la [guía de compilación](RELEASE-GUIDE.md) para instalar Rust y ver las instrucciones para macOS, Windows y Linux.
-
-### Abrir RayEtch en macOS
-
-La aplicación para macOS no está notarizada por Apple, por lo que macOS puede bloquearla la primera vez que la abras. Descárgala desde la [página oficial de versiones](https://github.com/areax99/RayEtch/releases): la versión Universal es compatible con Mac Apple Silicon e Intel.
-
-1. Descomprime el archivo ZIP y mueve **RayEtch.app** a **Aplicaciones**.
-2. Haz doble clic en la aplicación. Si macOS la bloquea, cierra el aviso.
-3. Abre **Ajustes del Sistema → Privacidad y seguridad**, desplázate hasta **Seguridad** y haz clic en **Abrir igualmente** junto al aviso de RayEtch.
-4. Si se solicita, autentícate y confirma con **Abrir**.
-
-El botón está disponible durante aproximadamente una hora después del intento bloqueado; si desaparece, intenta abrir la aplicación de nuevo. Después de autorizarla, normalmente podrás abrirla con doble clic. Si macOS advierte de malware o de una aplicación dañada, no ignores el aviso: comprueba la descarga y contacta con el desarrollador. Consulta el [soporte técnico de Apple](https://support.apple.com/es-es/102445).
-
-### Flujo de trabajo habitual
-
-1. Crea un diseño con las herramientas de dibujo o importa un archivo existente.
-2. Organiza las formas en capas y configura los parámetros de corte o grabado de cada capa.
-3. Revisa las trayectorias y el tiempo estimado en la vista previa; después, conecta un láser compatible para encuadrar o ejecutar el trabajo.
-
-### Estado beta y compatibilidad
-
-RayEtch está en fase beta. Las funciones pueden cambiar, pueden producirse errores y la importación puede no conservar todos los elementos o ajustes. No se garantiza la compatibilidad completa con los proyectos, las funciones o el hardware admitidos por LightBurn. Los tiempos de procesamiento son estimaciones.
-
-### Seguridad
-
-Comprueba siempre la vista previa, el área de trabajo, la velocidad y la potencia antes de iniciar un trabajo. Utiliza protección ocular y ventilación adecuadas, sigue las instrucciones de seguridad de la máquina y nunca dejes un láser en funcionamiento sin supervisión.
-
-LightBurn es una marca de su respectivo titular. RayEtch no está afiliado a LightBurn ni cuenta con su aprobación.
-
-### Licencia
-
-Copyright 2026 servimmagine. RayEtch se distribuye bajo la [licencia Apache 2.0](LICENSE); consulta también [NOTICE](NOTICE). Los componentes de terceros siguen sujetos a sus respectivas licencias.
-
----
-
-## Français
-
-RayEtch est une application de bureau pour la découpe et la gravure laser, avec un flux de travail similaire à celui de LightBurn : dessiner, organiser les calques, définir les paramètres d'usinage, prévisualiser le travail et l'envoyer à un laser compatible.
-
-Développée en **Rust**.
-
-### Fonctionnalités
-
-- **Dessin et édition :** formes vectorielles, texte, redimensionnement, rotation, symétrie, alignement, répartition, groupement et annuler/rétablir.
-- **Outils de formes :** combinaison de formes, création de contours décalés et mesure des distances.
-- **Traitement par calques :** 30 calques de traitement et deux calques d'outils exclus de la sortie, avec réglage de la vitesse, de la puissance, des passes et de l'intervalle de balayage.
-- **Découpe et gravure :** modes Ligne, Remplissage, Remplissage décalé et Image ; traitement des images par seuillage, tramage et niveaux de gris.
-- **Importation :** SVG, DXF, formats d'image courants et autres formats vectoriels, de projet, 3D et PCB, avec des niveaux de prise en charge variables.
-- **Projets et exportation :** enregistrement et ouverture des projets `.rayetch` ; exportation SVG et G-code.
-- **Aperçu du travail :** parcours animés, déplacements sans gravure, visualisation de la puissance et estimation des temps de traitement.
-- **Commande du laser :** connexion série aux contrôleurs GRBL, GRBL-M3 et grblHAL ; détection des périphériques, configuration manuelle, déplacements manuels, cadrage, démarrage, pause et arrêt du travail.
-- **Outils de calibrage :** grilles de test des matériaux et tests de l'intervalle de balayage.
-- **Langues :** anglais, italien, espagnol, français et allemand.
-
-### Compiler depuis les sources
-
-Vous souhaitez compiler RayEtch vous-même ? Consultez le [guide de compilation](RELEASE-GUIDE.md) pour installer Rust et suivre les instructions pour macOS, Windows et Linux.
-
-### Ouvrir RayEtch sur macOS
-
-L'application macOS n'est pas notariée par Apple : macOS peut donc la bloquer à la première ouverture. Téléchargez-la depuis la [page officielle des versions](https://github.com/areax99/RayEtch/releases) ; la version Universal est compatible avec les Mac Apple Silicon et Intel.
-
-1. Décompressez le fichier ZIP et déplacez **RayEtch.app** dans **Applications**.
-2. Double-cliquez sur l'application. Si macOS la bloque, fermez l'alerte.
-3. Ouvrez **Réglages Système → Confidentialité et sécurité**, faites défiler jusqu'à **Sécurité**, puis cliquez sur **Ouvrir quand même** à côté du message concernant RayEtch.
-4. Authentifiez-vous si nécessaire et confirmez avec **Ouvrir**.
-
-Le bouton reste disponible environ une heure après la tentative bloquée ; s'il a disparu, essayez à nouveau d'ouvrir l'application. Une fois autorisée, elle pourra normalement être ouverte par un double-clic. Si macOS signale un logiciel malveillant ou une application endommagée, ne contournez pas l'alerte : vérifiez le téléchargement et contactez le développeur. Consultez l'[assistance Apple](https://support.apple.com/fr-fr/102445).
-
-### Flux de travail type
-
-1. Créez un dessin avec les outils de dessin ou importez un fichier existant.
-2. Organisez les formes en calques et définissez les paramètres de découpe ou de gravure de chaque calque.
-3. Vérifiez les parcours et la durée estimée dans l'aperçu, puis connectez un laser compatible pour cadrer ou lancer le travail.
-
-### Version bêta et compatibilité
-
-RayEtch est en version bêta. Les fonctionnalités peuvent évoluer, des erreurs peuvent survenir et l'importation peut ne pas conserver tous les éléments ou réglages. La compatibilité complète avec les projets, les fonctionnalités ou le matériel pris en charge par LightBurn n'est pas garantie. Les temps de traitement sont des estimations.
-
-### Sécurité
-
-Vérifiez toujours l'aperçu, la zone de travail, la vitesse et la puissance avant de lancer un travail. Utilisez une protection oculaire et une ventilation adaptées, respectez les consignes de sécurité de votre machine et ne laissez jamais un laser en fonctionnement sans surveillance.
-
-LightBurn est une marque de son titulaire respectif. RayEtch n'est ni affilié à LightBurn ni approuvé par celui-ci.
-
-### Licence
-
-Copyright 2026 servimmagine. RayEtch est distribué sous la [licence Apache 2.0](LICENSE) ; voir également [NOTICE](NOTICE). Les composants tiers restent soumis à leurs licences respectives.
-
----
-
-## Deutsch
-
-RayEtch ist eine Desktop-Anwendung zum Laserschneiden und Lasergravieren mit einem ähnlichen Arbeitsablauf wie LightBurn: Entwürfe erstellen, Ebenen organisieren, Bearbeitungsparameter einstellen, den Auftrag in der Vorschau prüfen und an einen kompatiblen Laser senden.
-
-Entwickelt in **Rust**.
-
-### Funktionen
-
-- **Zeichnen und Bearbeiten:** Vektorformen, Text, Größenänderung, Drehung, Spiegelung, Ausrichtung, Verteilung, Gruppierung sowie Rückgängig/Wiederholen.
-- **Formwerkzeuge:** Formen kombinieren, versetzte Konturen erstellen und Abstände messen.
-- **Ebenenbasierte Bearbeitung:** 30 Bearbeitungsebenen und zwei nicht ausgegebene Werkzeugebenen mit Einstellungen für Geschwindigkeit, Leistung, Durchgänge und Scanintervall.
-- **Schneiden und Gravieren:** Modi Linie, Füllung, Versatzfüllung und Bild; Bildverarbeitung mit Schwellenwert, Dithering und Graustufen.
-- **Import:** SVG, DXF, gängige Bildformate sowie weitere Vektor-, Projekt-, 3D- und PCB-Formate mit unterschiedlichem Unterstützungsumfang.
-- **Projekte und Export:** `.rayetch`-Projekte speichern und öffnen; SVG und G-Code exportieren.
-- **Auftragsvorschau:** animierte Werkzeugwege, Leerfahrten, Leistungsdarstellung und geschätzte Bearbeitungszeiten.
-- **Lasersteuerung:** serielle Verbindung zu GRBL-, GRBL-M3- und grblHAL-Controllern; Gerätesuche, manuelle Einrichtung, manuelle Verfahrbewegungen, Rahmenfahrt sowie Start, Pause und Stopp des Auftrags.
-- **Kalibrierwerkzeuge:** Materialtestraster und Scanintervalltests.
-- **Sprachen:** Englisch, Italienisch, Spanisch, Französisch und Deutsch.
-
-### Aus dem Quellcode erstellen
-
-Möchtest du RayEtch selbst kompilieren? In der [Build-Anleitung](RELEASE-GUIDE.md) findest du die Rust-Installation und Build-Anweisungen für macOS, Windows und Linux.
-
-### RayEtch unter macOS öffnen
-
-Die macOS-App ist nicht von Apple notarisiert. Deshalb kann macOS sie beim ersten Öffnen blockieren. Lade die App von der [offiziellen Release-Seite](https://github.com/areax99/RayEtch/releases) herunter; die Universal-Version unterstützt Macs mit Apple Silicon und Intel.
-
-1. Entpacke die ZIP-Datei und verschiebe **RayEtch.app** in den Ordner **Programme**.
-2. Öffne die App per Doppelklick. Falls macOS sie blockiert, schließe die Warnung.
-3. Öffne **Systemeinstellungen → Datenschutz & Sicherheit**, scrolle zu **Sicherheit** und klicke neben dem Hinweis zu RayEtch auf **Dennoch öffnen**.
-4. Authentifiziere dich gegebenenfalls und bestätige mit **Öffnen**.
-
-Die Schaltfläche ist nach dem blockierten Versuch etwa eine Stunde lang verfügbar. Ist sie verschwunden, versuche die App erneut zu öffnen. Nach der Freigabe lässt sie sich normalerweise per Doppelklick öffnen. Meldet macOS Schadsoftware oder eine beschädigte App, umgehe die Warnung nicht: Überprüfe den Download und kontaktiere den Entwickler. Siehe den [Apple Support](https://support.apple.com/de-de/102445).
-
-### Typischer Arbeitsablauf
-
-1. Erstellen Sie einen Entwurf mit den Zeichenwerkzeugen oder importieren Sie eine vorhandene Datei.
-2. Ordnen Sie die Formen Ebenen zu und legen Sie die Schneid- oder Gravurparameter für jede Ebene fest.
-3. Prüfen Sie Werkzeugwege und geschätzte Bearbeitungszeit in der Vorschau. Verbinden Sie anschließend einen kompatiblen Laser, um den Auftrag einzurahmen oder auszuführen.
-
-### Betastatus und Kompatibilität
-
-RayEtch befindet sich in der Betaphase. Funktionen können sich ändern, Fehler können auftreten und beim Import bleiben möglicherweise nicht alle Elemente oder Einstellungen erhalten. Eine vollständige Kompatibilität mit LightBurn-Projekten, -Funktionen oder der von LightBurn unterstützten Hardware wird nicht garantiert. Bearbeitungszeiten sind Schätzwerte.
-
-### Sicherheit
-
-Prüfen Sie vor jedem Auftrag die Vorschau, den Arbeitsbereich, die Geschwindigkeit und die Leistung. Verwenden Sie geeigneten Augenschutz und eine ausreichende Belüftung, beachten Sie die Sicherheitshinweise Ihrer Maschine und lassen Sie einen laufenden Laser niemals unbeaufsichtigt.
-
-LightBurn ist eine Marke des jeweiligen Inhabers. RayEtch ist nicht mit LightBurn verbunden und wird nicht von LightBurn empfohlen.
-
-### Lizenz
-
-Copyright 2026 servimmagine. RayEtch steht unter der [Apache-Lizenz 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Komponenten Dritter unterliegen weiterhin ihren jeweiligen Lizenzen.
+LightBurn is a trademark of its respective owner. RayEtch is not affiliated with or endorsed by LightBurn.
