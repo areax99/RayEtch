@@ -1743,6 +1743,28 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Formato", ["Format", "Formato", "Format", "Format"]),
     ("Moderno: per i programmi di oggi. Legacy: per programmi e macchine vecchie che non leggono i formati recenti. Le immagini non vengono esportate.", ["Modern: for today's programs. Legacy: for old programs and machines that don't read recent formats. Pictures are not exported.", "Moderno: para los programas actuales. Heredado: para programas y máquinas antiguas que no leen los formatos recientes. Las imágenes no se exportan.", "Modern: für heutige Programme. Legacy: für alte Programme und Maschinen, die neuere Formate nicht lesen. Bilder werden nicht exportiert.", "Moderne : pour les logiciels actuels. Ancien : pour les anciens logiciels et machines qui ne lisent pas les formats récents. Les images ne sont pas exportées."]),
     ("SVG", ["SVG", "SVG", "SVG", "SVG"]),
+    // split text into letters
+    ("Seleziona un testo da separare in lettere", ["Select a text to split into letters", "Selecciona un texto para separar en letras", "Wähle einen Text zum Trennen in Buchstaben", "Sélectionnez un texte à séparer en lettres"]),
+    ("Separa le lettere", ["Split letters", "Separar letras", "Buchstaben trennen", "Séparer les lettres"]),
+    ("Separato in {} lettere", ["Split into {} letters", "Separado en {} letras", "In {} Buchstaben getrennt", "Séparé en {} lettres"]),
+    ("Seleziona un testo", ["Select a text", "Selecciona un texto", "Wähle einen Text", "Sélectionnez un texte"]),
+    ("Separa lettere", ["Split letters", "Separar letras", "Buchstaben trennen", "Séparer lettres"]),
+    ("Trasforma il testo selezionato in un tracciato per ogni lettera, così le lettere si spostano e si modificano una per una", ["Turns the selected text into one path per letter, so the letters can be moved and edited one by one", "Convierte el texto seleccionado en un trazado por letra, para mover y editar las letras una a una", "Wandelt den ausgewählten Text in einen Pfad pro Buchstaben um, damit sich die Buchstaben einzeln verschieben und bearbeiten lassen", "Transforme le texte sélectionné en un tracé par lettre, pour déplacer et modifier les lettres une à une"]),
+    // the Sposta menu (picture 33)
+    ("Posizione del laser sconosciuta: collega il laser", ["Laser position unknown: connect the laser", "Posición del láser desconocida: conecta el láser", "Laserposition unbekannt: Laser verbinden", "Position du laser inconnue : connectez le laser"]),
+    ("Sposta la selezione o il laser", ["Move the selection or the laser", "Mover la selección o el láser", "Auswahl oder Laser bewegen", "Déplacer la sélection ou le laser"]),
+    ("Sposta in posizione laser", ["Move to laser position", "Mover a la posición del láser", "Zur Laserposition verschieben", "Déplacer à la position du laser"]),
+    ("Sposta il laser nel centro della selezione", ["Move laser to selection center", "Mover el láser al centro de la selección", "Laser zur Mitte der Auswahl bewegen", "Déplacer le laser au centre de la sélection"]),
+    ("Sposta il laser nella parte superiore sinistra della selezione", ["Move laser to selection top left", "Mover el láser arriba a la izquierda de la selección", "Laser nach oben links der Auswahl bewegen", "Déplacer le laser en haut à gauche de la sélection"]),
+    ("Sposta il laser in alto a destra nella selezione", ["Move laser to selection top right", "Mover el láser arriba a la derecha de la selección", "Laser nach oben rechts der Auswahl bewegen", "Déplacer le laser en haut à droite de la sélection"]),
+    ("Sposta il laser nella parte inferiore sinistra della selezione", ["Move laser to selection bottom left", "Mover el láser abajo a la izquierda de la selección", "Laser nach unten links der Auswahl bewegen", "Déplacer le laser en bas à gauche de la sélection"]),
+    ("Sposta il laser nella parte inferiore destra della selezione", ["Move laser to selection bottom right", "Mover el láser abajo a la derecha de la selección", "Laser nach unten rechts der Auswahl bewegen", "Déplacer le laser en bas à droite de la sélection"]),
+    ("Sposta il laser in cima alla selezione", ["Move laser to selection top", "Mover el láser a la parte superior de la selección", "Laser zur Oberkante der Auswahl bewegen", "Déplacer le laser en haut de la sélection"]),
+    ("Sposta il laser nella parte inferiore della selezione", ["Move laser to selection bottom", "Mover el láser a la parte inferior de la selección", "Laser zur Unterkante der Auswahl bewegen", "Déplacer le laser en bas de la sélection"]),
+    ("Sposta il laser a sinistra della selezione", ["Move laser to selection left", "Mover el láser a la izquierda de la selección", "Laser zur linken Seite der Auswahl bewegen", "Déplacer le laser à gauche de la sélection"]),
+    ("Sposta il laser a destra della selezione", ["Move laser to selection right", "Mover el láser a la derecha de la selección", "Laser zur rechten Seite der Auswahl bewegen", "Déplacer le laser à droite de la sélection"]),
+    // zoom to selection, whole drawing without one
+    ("Zoom sulla selezione (senza selezione: su tutto il disegno)", ["Zoom to selection (nothing selected: the whole drawing)", "Zoom a la selección (sin selección: todo el dibujo)", "Auf Auswahl zoomen (ohne Auswahl: die ganze Zeichnung)", "Zoom sur la sélection (sans sélection : tout le dessin)"]),
 ];
 
 #[cfg(test)]

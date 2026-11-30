@@ -181,6 +181,10 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("deselect")) {
                 a.selection.clear();
             }
+            // RAYETCH_OPEN=movemenu (for testing): the Sposta button's menu open
+            if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("movemenu")) {
+                a.move_menu_open = true;
+            }
             // RAYETCH_OPEN=exportwin (for testing): the Esporta window
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("exportwin")) {
                 a.export_drawing();
@@ -283,6 +287,25 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
                 let t = std::time::Instant::now();
                 a.open_preview();
                 eprintln!("PREVIEW open {:?}", t.elapsed());
+            }
+            // RAYETCH_OPEN=letters (for testing): a word split into letters, the second one moved up
+            // and turned; letters,before: the word selected, before splitting
+            if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("letters")) {
+                a.new_text = "Boa".into();
+                a.text_size = 60.0;
+                let t = a.make_text_shape([200.0, 250.0]);
+                a.selection = vec![t];
+                if !std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("before")) {
+                    a.split_letters();
+                    eprintln!("letters: {} ({} shapes)", a.status, a.doc.shapes.len());
+                    if let Some(&id) = a.selection.get(1)
+                        && let Some(s) = a.doc.find_mut(id)
+                    {
+                        let c = s.bbox().center();
+                        s.rotate_about(20.0, c);
+                        s.ty += 25.0;
+                    }
+                }
             }
             // RAYETCH_OPEN=textpath (for testing): a text applied to a circle, slid along it by 40 mm
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("textpath")) {

@@ -3,7 +3,7 @@
 use crate::i18n::tr;
 use crate::app::{RayEtch, RightTab};
 use eframe::egui;
-use muda::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::{Accelerator, Code, Modifiers}};
+use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::{Accelerator, Code, Modifiers}};
 use std::sync::{Mutex, Once, OnceLock};
 
 /// Menu clicks waiting for the next frame. muda accepts its event handler only once per run
@@ -64,7 +64,7 @@ impl RayEtch {
             "select_contained" | "select_smaller" => n == 1,
             "auto_group" => has_shapes,
             "mirror_line" | "copy_along_path" => items() >= 2,
-            "two_point" | "nest" | "rubber_band" | "break_apart" | "grid_array" | "circular_array" | "order_forward" | "order_backward" | "order_front"
+            "two_point" | "nest" | "rubber_band" | "break_apart" | "split_letters" | "grid_array" | "circular_array" | "order_forward" | "order_backward" | "order_front"
             | "order_back" | "lock" | "unlock_shapes" | "dock_left" | "dock_right" | "dock_top" | "dock_bottom" => n > 0 && !busy,
             other if other.starts_with("page_") => n > 0 && !busy,
             other if other.starts_with("laser_sel_") => n > 0 && self.connected.is_some(),
@@ -85,7 +85,7 @@ impl RayEtch {
             "pnc_align" | "pnc_align_noscale" => self.pnc.a.is_some() && self.pnc.b.is_some(),
             "pnc_reset" => self.pnc.a.is_some() || self.pnc.b.is_some() || self.pnc.fit.is_some(),
             "taper" => self.doc.device.rotary.enabled && n > 0 && !busy,
-            "zoom_sel" => n > 0,
+            "zoom_sel" => has_shapes,
             "dock_art" | "dock_camera_pnc" | "dock_cameras" | "dock_files" | "dock_macros" => false,
             "home" | "unlock" | "fire_on" | "fire_off" | "run_gcode" | "goto_origin" => self.connected.is_some(),
             other if other.starts_with("align_") => items() >= 2,
@@ -140,15 +140,7 @@ pub fn install(ctx: &egui::Context) -> Option<SystemMenu> {
         "RayEtch",
         true,
         &[
-            &PredefinedMenuItem::about(
-                Some(tr("Informazioni su RayEtch")),
-                Some(AboutMetadata {
-                    name: Some("RayEtch".into()),
-                    version: Some("1.0".into()),
-                    comments: Some(tr("Software libero per laser, licenza Apache 2.0. Nessuna attivazione richiesta.").into()),
-                    ..Default::default()
-                }),
-            ),
+            &item("about", tr("Informazioni su RayEtch"), None),
             &sep(),
             &PredefinedMenuItem::services(Some(tr("Servizi"))),
             &sep(),
@@ -287,8 +279,6 @@ pub fn install(ctx: &egui::Context) -> Option<SystemMenu> {
             &sep(),
             &item("report_bug", tr("Segnala un problema…"), None),
             &item("github", tr("RayEtch su GitHub"), None),
-            &sep(),
-            &item("about", tr("Informazioni su RayEtch"), None),
         ]).ok()?;
 
     menu.append_items(&[&app_menu, &file, &edit, &tools, &arrange, &laser, &web, &window, &help]).ok()?;
@@ -446,6 +436,7 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
             "copy_along_path" => app.arrange_dialog = Some(crate::organize::ArrangeDialog::AlongPath { count: 5, rotate: true }),
             "rubber_band" => app.rubber_band(),
             "break_apart" => app.break_apart(),
+            "split_letters" => app.split_letters(),
             "order_forward" => app.reorder(0),
             "order_backward" => app.reorder(1),
             "order_front" => app.reorder(2),

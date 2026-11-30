@@ -236,6 +236,8 @@ pub struct RayEtch {
     pub nest_job: Option<crate::nesting::NestJob>,
     /// "Esporta": the format chosen while its window is open (export.rs)
     pub export_choice: Option<crate::export::Format>,
+    /// the "Sposta" button's menu is open (picture 33)
+    pub move_menu_open: bool,
     /// Strumenti laser: Stampa e taglia targets, and the rotary, taper and camera windows
     pub pnc: crate::lasertools::PrintCut,
     pub rotary_dialog: Option<crate::lasertools::Rotary>,
@@ -641,6 +643,7 @@ impl RayEtch {
             nest_dialog: None,
             nest_job: None,
             export_choice: None,
+            move_menu_open: false,
             pnc: Default::default(),
             rotary_dialog: None,
             taper_dialog: None,

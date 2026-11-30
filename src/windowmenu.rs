@@ -54,7 +54,7 @@ pub fn rows(app: &RayEtch) -> Vec<FileRow> {
 
 /// The rows from the settings alone (the macOS menu bar is built without the app at hand; its
 /// items are greyed out by RayEtch::can afterwards).
-pub fn rows_from(p: &crate::prefs::Prefs, has_sel: bool, can_preview: bool) -> Vec<FileRow> {
+pub fn rows_from(p: &crate::prefs::Prefs, _has_sel: bool, can_preview: bool) -> Vec<FileRow> {
     let mac = cfg!(target_os = "macos");
     let k = |m: &'static str, o: &'static str| if mac { m } else { o };
     let mut shown = p.shown.clone();
@@ -66,7 +66,7 @@ pub fn rows_from(p: &crate::prefs::Prefs, has_sel: bool, can_preview: bool) -> V
         it("fit", tr("Zoom pagina").into(), k("⌘0", "Ctrl+0"), true),
         it("zoom_in", tr("Zoom avanti").into(), k("⌘+", "Ctrl++"), true),
         it("zoom_out", tr("Zoom indietro").into(), k("⌘−", "Ctrl+-"), true),
-        it("zoom_sel", tr("Zoom sulla selezione").into(), k("⇧⌘A", "Ctrl+Maiusc+A"), has_sel),
+        it("zoom_sel", tr("Zoom sulla selezione").into(), k("⇧⌘A", "Ctrl+Maiusc+A"), true),
         FileRow::Sep,
     ];
     let mut styles = Vec::new();
@@ -170,9 +170,11 @@ pub fn visible_tabs(app: &RayEtch) -> Vec<RightTab> {
     .collect()
 }
 
-/// "Zoom sulla selezione" (⇧⌘A): the selection fills the drawing area with a small margin.
+/// "Zoom sulla selezione" (⇧⌘A): the selection fills the drawing area with a small margin; with
+/// nothing selected, the whole drawing (the person asked).
 pub fn zoom_to_selection(app: &mut RayEtch) {
-    let b = app.doc.bbox_of(&app.selection);
+    let ids: Vec<u64> = if app.selection.is_empty() { app.doc.shapes.iter().map(|s| s.id).collect() } else { app.selection.clone() };
+    let b = app.doc.bbox_of(&ids);
     if !b.is_valid() {
         return;
     }

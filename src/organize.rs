@@ -166,6 +166,7 @@ pub fn rows(has_sel: bool, connected: bool) -> Vec<FileRow> {
         Sep,
         it("rubber_band", tr("Crea un contorno elastico dalla selezione"), "", has_sel),
         it("break_apart", tr("Separa"), k(alt, "B"), has_sel),
+        it("split_letters", tr("Separa le lettere"), "", has_sel),
         Sep,
         it("order_forward", tr("Porta avanti nell'ordine di disegno"), "", has_sel),
         it("order_backward", tr("Porta indietro nell'ordine di disegno"), "", has_sel),
@@ -196,6 +197,63 @@ fn to_world_path(s: &mut Shape, paths: Vec<Polyline>) {
     s.rot = 0.0;
     s.tabs.clear();
     s.barcode = None;
+}
+
+/// The pieces of a drawing: each outer outline with the holes inside it (an "o" is one piece of
+/// two rings, an "i" two pieces), open lines each on their own, left to right.
+pub fn pieces(paths: Vec<Polyline>) -> Vec<Vec<Polyline>> {
+    let n = paths.len();
+    let bbox = |pl: &Polyline| {
+        let mut b = BBox::empty();
+        for p in &pl.pts {
+            b.add(*p);
+        }
+        b
+    };
+    let boxes: Vec<BBox> = paths.iter().map(bbox).collect();
+    let area = |pl: &Polyline| {
+        let m = pl.pts.len();
+        (0..m).map(|i| pl.pts[i][0] * pl.pts[(i + 1) % m][1] - pl.pts[(i + 1) % m][0] * pl.pts[i][1]).sum::<f64>().abs() / 2.0
+    };
+    let areas: Vec<f64> = paths.iter().map(area).collect();
+    let ring = |i: usize| paths[i].closed && paths[i].pts.len() >= 3;
+    // each ring's nearest ring around it: the smallest bigger one holding its points
+    let parent: Vec<Option<usize>> = (0..n)
+        .map(|i| {
+            if !ring(i) {
+                return None;
+            }
+            (0..n)
+                .filter(|&j| j != i && ring(j) && areas[j] > areas[i])
+                .filter(|&j| boxes[j].min[0] <= boxes[i].min[0] && boxes[j].min[1] <= boxes[i].min[1] && boxes[j].max[0] >= boxes[i].max[0] && boxes[j].max[1] >= boxes[i].max[1])
+                .filter(|&j| paths[i].pts.iter().step_by((paths[i].pts.len() / 8).max(1)).all(|p| crate::model::point_in_rings(*p, std::slice::from_ref(&paths[j]))))
+                .min_by(|&a, &b| areas[a].total_cmp(&areas[b]))
+        })
+        .collect();
+    let depth = |mut i: usize| {
+        let mut d = 0;
+        while let Some(p) = parent[i] {
+            d += 1;
+            i = p;
+        }
+        d
+    };
+    // an outline at an even depth starts a piece; a hole (odd depth) joins the outline round it
+    let mut owner: Vec<usize> = (0..n).collect();
+    for i in 0..n {
+        if depth(i) % 2 == 1 {
+            owner[i] = parent[i].expect("a hole has an outline round it");
+        }
+    }
+    let mut groups: Vec<(usize, Vec<Polyline>)> = Vec::new();
+    for (i, pl) in paths.into_iter().enumerate() {
+        match groups.iter_mut().find(|(o, _)| *o == owner[i]) {
+            Some((_, g)) => g.push(pl),
+            None => groups.push((owner[i], vec![pl])),
+        }
+    }
+    groups.sort_by(|a, b| boxes[a.0].min[0].total_cmp(&boxes[b.0].min[0]));
+    groups.into_iter().map(|(_, g)| g).collect()
 }
 
 /// Convex hull (Andrew's monotone chain), counter-clockwise.
@@ -396,7 +454,24 @@ impl RayEtch {
         self.shift_selection(d);
     }
 
-    /// "Sposta laser nella selezione": the head to the middle of one side of the selection.
+    /// "Sposta in posizione laser" (picture 33): the selection's middle to where the laser head
+    /// is (the middle: estimated).
+    pub fn move_to_laser(&mut self) {
+        let b = self.sel_bbox();
+        let Some(h) = self.head_pos else {
+            self.status = tr("Posizione del laser sconosciuta: collega il laser").into();
+            return;
+        };
+        if !b.is_valid() {
+            return;
+        }
+        let c = b.center();
+        self.checkpoint_now();
+        self.shift_selection([h[0] - c[0], h[1] - c[1]]);
+    }
+
+    /// "Sposta laser nella selezione": the head to the middle, a corner or the middle of one side
+    /// of the selection.
     pub fn laser_to_selection(&mut self, side: &str) {
         let b = self.sel_bbox();
         if !b.is_valid() {
@@ -407,6 +482,11 @@ impl RayEtch {
             "laser_sel_l" => [b.min[0], c[1]],
             "laser_sel_r" => [b.max[0], c[1]],
             "laser_sel_b" => [c[0], b.min[1]],
+            "laser_sel_c" => c,
+            "laser_sel_tl" => [b.min[0], b.max[1]],
+            "laser_sel_tr" => [b.max[0], b.max[1]],
+            "laser_sel_bl" => [b.min[0], b.min[1]],
+            "laser_sel_br" => [b.max[0], b.min[1]],
             _ => [c[0], b.max[1]],
         };
         self.send_lines(vec![crate::gcode::jog_line(true, p[0], p[1], self.jog_speed)]);
@@ -573,12 +653,20 @@ impl RayEtch {
         let mut ids = Vec::new();
         let mut out = Vec::new();
         for s in self.doc.shapes.iter().filter(|s| sel.contains(&s.id) && !matches!(s.geom, Geometry::Image { .. })) {
-            for p in s.geom.local_paths() {
+            // text breaks into its letters, each keeping its holes (an "o" stays one ring in
+            // another); other shapes into every outline
+            let parts: Vec<Vec<Polyline>> = if matches!(s.geom, Geometry::Text { .. }) {
+                pieces(s.geom.local_paths())
+            } else {
+                s.geom.local_paths().into_iter().map(|p| vec![p]).collect()
+            };
+            for p in parts {
                 let mut c = s.clone();
                 c.id = 0;
-                c.geom = Geometry::Path { subpaths: vec![p] };
+                c.geom = Geometry::Path { subpaths: p };
                 c.barcode = None;
                 c.tabs.clear();
+                c.start = None;
                 out.push(c);
             }
         }
@@ -592,6 +680,55 @@ impl RayEtch {
         }
         self.selection = ids;
         self.dirty = true;
+    }
+
+    /// "Separa le lettere": each selected text (or drawing) becomes one path per letter, left to
+    /// right, each letter with its holes, so the letters can be moved, turned and sized on their
+    /// own (the person asked for it). Other shapes in the selection are left as they are.
+    pub fn split_letters(&mut self) {
+        let sel = self.selection.clone();
+        let mut out: Vec<(usize, Vec<Shape>)> = Vec::new();
+        for (i, s) in self.doc.shapes.iter().enumerate() {
+            if !sel.contains(&s.id) || !matches!(s.geom, Geometry::Text { .. } | Geometry::Path { .. } | Geometry::Curves { .. }) {
+                continue;
+            }
+            let parts = pieces(s.geom.local_paths());
+            if parts.len() < 2 && !matches!(s.geom, Geometry::Text { .. }) {
+                continue;
+            }
+            let letters = parts
+                .into_iter()
+                .map(|p| {
+                    let mut c = s.clone();
+                    c.id = 0;
+                    c.geom = Geometry::Path { subpaths: p };
+                    c.barcode = None;
+                    c.tabs.clear();
+                    c.start = None;
+                    c
+                })
+                .collect();
+            out.push((i, letters));
+        }
+        if out.is_empty() {
+            self.status = tr("Seleziona un testo da separare in lettere").into();
+            return;
+        }
+        self.checkpoint_now();
+        let mut ids: Vec<u64> = self.selection.iter().copied().filter(|id| !out.iter().any(|(i, _)| self.doc.shapes[*i].id == *id)).collect();
+        let n: usize = out.iter().map(|(_, l)| l.len()).sum();
+        // each letter takes its text's place in the drawing order
+        for (i, letters) in out.into_iter().rev() {
+            self.doc.shapes.remove(i);
+            for (k, mut c) in letters.into_iter().enumerate() {
+                c.id = self.doc.alloc_id();
+                ids.push(c.id);
+                self.doc.shapes.insert(i + k, c);
+            }
+        }
+        self.selection = ids;
+        self.dirty = true;
+        self.status = trf("Separato in {} lettere", &[&n]);
     }
 
     /// Drawing order: 0 one forward, 1 one back, 2 to the front, 3 to the back.
@@ -799,6 +936,16 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_keep_their_holes() {
+        let sq = |x: f64, y: f64, s: f64| Polyline { pts: vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]], closed: true };
+        // an "o" (ring in a ring), an "i" (stem and dot), a ring with an island in its hole
+        let paths = vec![sq(20.0, 0.0, 2.0), sq(0.0, 0.0, 10.0), sq(3.0, 3.0, 4.0), sq(20.0, 4.0, 2.0), sq(40.0, 0.0, 20.0), sq(45.0, 5.0, 10.0), sq(48.0, 8.0, 4.0)];
+        let p = pieces(paths);
+        let sizes: Vec<usize> = p.iter().map(|g| g.len()).collect();
+        assert_eq!(sizes, vec![2, 1, 1, 2, 1]);
+    }
 
     #[test]
     fn hull_and_reflect() {

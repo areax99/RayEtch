@@ -511,10 +511,6 @@ pub fn menu_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                         crate::sysmenu::run(app, &ctx, id);
                     }
                 }
-                ui.separator();
-                if ui.button(tr("Informazioni su RayEtch")).clicked() {
-                    app.show_about = true;
-                }
             });
             // no system title bar on Linux and Windows: the window buttons live here, and the
             // empty part of the bar moves the window
@@ -625,6 +621,7 @@ enum TbIcon {
     Fit,
     ZoomIn,
     ZoomOut,
+    ZoomSel,
     Preview,
     Device,
     Center,
@@ -750,6 +747,13 @@ fn tb(ui: &mut egui::Ui, icon: TbIcon, tip: &str) -> bool {
                 seg([-2.0, -5.0], [-2.0, 1.0]);
             }
         }
+        TbIcon::ZoomSel => {
+            // the lens with a selection's dashed box in it
+            p.circle_stroke(q(-2.0, -2.0), 6.5 * k, st);
+            p.line_segment([q(2.8, 2.8), q(9.0, 9.0)], st);
+            let b = [q(-5.0, -5.0), q(1.0, -5.0), q(1.0, 1.0), q(-5.0, 1.0), q(-5.0, -5.0)];
+            p.extend(egui::Shape::dashed_line(&b, Stroke::new(1.0 * k, crate::theme::ACCENT), 1.6 * k, 1.4 * k));
+        }
         TbIcon::Preview => {
             let top = arc(0.0, 7.0, 13.0, PI * 1.22, PI * 1.78);
             let bot = arc(0.0, -7.0, 13.0, PI * 0.22, PI * 0.78);
@@ -784,6 +788,9 @@ pub(crate) const MAC_WINDOW_BUTTONS_WIDTH: f32 = 70.0;
 pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
     egui::Panel::top("main_toolbar").frame(top_frame()).show(ui, |ui| {
         ui.horizontal(|ui| {
+            // icons and separators a little closer together, so the whole bar fits a 1440-wide
+            // window with the "Sposta" button at its end (picture 33)
+            ui.spacing_mut().item_spacing.x = 3.0;
             // macOS: the three window buttons sit over this bar's left end (no title bar)
             if cfg!(target_os = "macos") {
                 ui.add_space(MAC_WINDOW_BUTTONS_WIDTH);
@@ -805,14 +812,14 @@ pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
                 if gated(app, ui, "export_gcode", |ui| tb(ui, TbIcon::Export, tr("Esporta G-code"))) {
                     app.save_gcode();
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(4.0));
                 if gated(app, ui, "undo", |ui| tb(ui, TbIcon::Undo, tr("Annulla"))) {
                     app.do_undo();
                 }
                 if gated(app, ui, "redo", |ui| tb(ui, TbIcon::Redo, tr("Ripeti"))) {
                     app.do_redo();
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(4.0));
                 if gated(app, ui, "cut", |ui| tb(ui, TbIcon::Cut, tr("Taglia"))) {
                     app.cut();
                 }
@@ -825,7 +832,7 @@ pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
                 if gated(app, ui, "delete", |ui| tb(ui, TbIcon::Delete, tr("Elimina"))) {
                     app.delete_selection();
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(4.0));
                 if tb(ui, TbIcon::Fit, tr("Adatta alla pagina")) {
                     app.view.fit_pending = true;
                 }
@@ -835,14 +842,17 @@ pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
                 if tb(ui, TbIcon::ZoomOut, tr("Riduci")) {
                     crate::canvas::zoom_relative(app, crate::canvas::ZOOM_OUT_FACTOR);
                 }
-                ui.separator();
+                if gated(app, ui, "zoom_sel", |ui| tb(ui, TbIcon::ZoomSel, tr("Zoom sulla selezione (senza selezione: su tutto il disegno)"))) {
+                    crate::windowmenu::zoom_to_selection(app);
+                }
+                ui.add(egui::Separator::default().spacing(4.0));
                 if gated(app, ui, "preview", |ui| tb(ui, TbIcon::Preview, tr("Anteprima del lavoro (Alt+P)"))) {
                     app.open_preview();
                 }
                 if tb(ui, TbIcon::Device, tr("Impostazioni dispositivo")) {
                     app.show_device = true;
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(4.0));
             }
             if shown.modifiers {
                 if gated(app, ui, "mirror_h", |ui| mirror_icon(ui, false, vec2(30.0, 28.0), tr("Specchia orizzontalmente"))) {
@@ -854,7 +864,7 @@ pub fn main_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
                 if gated(app, ui, "center_page", |ui| tb(ui, TbIcon::Center, tr("Centra nella pagina"))) {
                     app.center_on_page();
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(4.0));
             }
             arrange_toolbar(app, ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1175,7 +1185,10 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     });
                     ui.end_row();
                 });
-                // Grassetto, Maiuscolo, Saldato / Corsivo, Distorsione (picture 40)
+                // Grassetto, Maiuscolo, Saldato / Corsivo, Distorsione (picture 40), and the
+                // person's "Separa lettere" in the free place beside Distorsione
+                let has_text = app.selection.iter().any(|id| app.doc.find(*id).is_some_and(|s| matches!(s.geom, Geometry::Text { .. })));
+                let mut split = false;
                 {
                     let st = &mut app.text_style;
                     egui::Grid::new("textflags").num_columns(3).spacing(vec2(8.0, NB_GAP)).min_row_height(NB_ROW).show(ui, |ui| {
@@ -1185,8 +1198,16 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                         ui.end_row();
                         changed |= switch(ui, &mut st.italic, tr("Corsivo")).changed();
                         changed |= switch(ui, &mut st.distort, tr("Distorsione")).on_hover_text(tr("Acceso: ridimensionando il testo le lettere si allungano; spento: il testo mantiene le proporzioni")).changed();
+                        split = ui
+                            .add_enabled(has_text, egui::Button::new(egui::RichText::new(tr("Separa lettere")).size(12.0)).small())
+                            .on_hover_text(tr("Trasforma il testo selezionato in un tracciato per ogni lettera, così le lettere si spostano e si modificano una per una"))
+                            .on_disabled_hover_text(tr("Seleziona un testo"))
+                            .clicked();
                         ui.end_row();
                     });
+                }
+                if split {
+                    app.split_letters();
                 }
                 ui.add(egui::Separator::default().vertical().spacing(6.0));
                 // Spaziatura orizzontale / verticale, Allinea X / Y, the text type and Offset (picture 40)
@@ -1489,6 +1510,108 @@ fn shapes_button(app: &mut RayEtch, ui: &mut egui::Ui) {
     let clicked_elsewhere = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !menu_rect.contains(p) && !button_rect.contains(p)));
     if clicked_elsewhere || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.shape_menu_open = false;
+    }
+}
+
+/// The "Sposta" menu (picture 33): the selection to the work area's middle, corners and edges or to
+/// the laser, and the laser to the selection's middle, corners and edges: (id, label, anchor
+/// x and y from -1 to 1, the laser moves).
+const MOVE_ITEMS: [(&str, &str, i8, i8, bool); 19] = [
+    ("page_center", "Sposta a centro pagina", 0, 0, false),
+    ("page_tl", "Sposta in alto a sinistra", -1, 1, false),
+    ("page_tr", "Sposta in alto a destra", 1, 1, false),
+    ("page_bl", "Sposta in basso a sinistra", -1, -1, false),
+    ("page_br", "Sposta in basso a destra", 1, -1, false),
+    ("move_to_laser", "Sposta in posizione laser", 0, 0, true),
+    ("page_l", "Sposta a sinistra", -1, 0, false),
+    ("page_r", "Sposta a destra", 1, 0, false),
+    ("page_t", "Sposta sopra", 0, 1, false),
+    ("page_b", "Sposta in basso", 0, -1, false),
+    ("laser_sel_c", "Sposta il laser nel centro della selezione", 0, 0, true),
+    ("laser_sel_tl", "Sposta il laser nella parte superiore sinistra della selezione", -1, 1, true),
+    ("laser_sel_tr", "Sposta il laser in alto a destra nella selezione", 1, 1, true),
+    ("laser_sel_bl", "Sposta il laser nella parte inferiore sinistra della selezione", -1, -1, true),
+    ("laser_sel_br", "Sposta il laser nella parte inferiore destra della selezione", 1, -1, true),
+    ("laser_sel_t", "Sposta il laser in cima alla selezione", 0, 1, true),
+    ("laser_sel_b", "Sposta il laser nella parte inferiore della selezione", 0, -1, true),
+    ("laser_sel_l", "Sposta il laser a sinistra della selezione", -1, 0, true),
+    ("laser_sel_r", "Sposta il laser a destra della selezione", 1, 0, true),
+];
+
+/// A move icon: a dashed square with a cross where the move anchors (red when the laser moves).
+/// `k` scales it: 1 in the menu, larger on the bar to match the other arrange icons (±10 px).
+fn paint_move_icon(p: &egui::Painter, c: Pos2, ax: i8, ay: i8, laser: bool, ink: Color32, k: f32) {
+    let s = 7.0 * k;
+    let pts = [pos2(c.x - s, c.y - s), pos2(c.x + s, c.y - s), pos2(c.x + s, c.y + s), pos2(c.x - s, c.y + s), pos2(c.x - s, c.y - s)];
+    p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0 * k.min(1.4), ink.gamma_multiply(0.6)), 2.0 * k, 2.0 * k));
+    let a = pos2(c.x + ax as f32 * s, c.y - ay as f32 * s);
+    let mark = if laser { Color32::from_rgb(220, 40, 40) } else { ink };
+    let arm = 4.0 * k;
+    p.line_segment([a - vec2(arm, 0.0), a + vec2(arm, 0.0)], Stroke::new(1.6, mark));
+    p.line_segment([a - vec2(0.0, arm), a + vec2(0.0, arm)], Stroke::new(1.6, mark));
+}
+
+/// The "Sposta" button at the end of the arrange bar: a click opens the move menu.
+fn move_button(app: &mut RayEtch, ui: &mut egui::Ui) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() || app.move_menu_open {
+        p.rect_filled(rect, 5.0, crate::theme::p().btn_hover);
+    }
+    paint_move_icon(p, rect.center(), 0, 0, false, crate::theme::p().icon, 10.0 / 7.0);
+    let resp = resp.on_hover_text(tr("Sposta la selezione o il laser"));
+    if resp.clicked() {
+        app.move_menu_open = !app.move_menu_open;
+    }
+    if !app.move_menu_open {
+        return;
+    }
+    let has_sel = !app.selection.is_empty();
+    let connected = app.connected.is_some();
+    let ctx = ui.ctx().clone();
+    let width = 430.0;
+    let pos = menu_position(&ctx, rect, vec2(width + 8.0, MOVE_ITEMS.len() as f32 * 26.0 + 16.0));
+    let mut pick: Option<&str> = None;
+    let area = egui::Area::new(egui::Id::unique("move_menu")).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
+        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+            ui.set_min_width(width);
+            for (k, &(id, label, ax, ay, laser)) in MOVE_ITEMS.iter().enumerate() {
+                if k == 10 {
+                    ui.separator();
+                }
+                let on = has_sel && match id {
+                    "move_to_laser" => app.head_pos.is_some(),
+                    _ if laser => connected,
+                    _ => true,
+                };
+                let (row, rr) = ui.allocate_exact_size(vec2(width, 26.0), if on { Sense::click() } else { Sense::hover() });
+                let p = ui.painter();
+                let ink = if !on {
+                    crate::theme::p().text_dim
+                } else if rr.hovered() {
+                    p.rect_filled(row, 4.0, crate::theme::p().menu_hover);
+                    crate::theme::p().menu_hover_text
+                } else {
+                    crate::theme::p().text
+                };
+                paint_move_icon(p, pos2(row.left() + 16.0, row.center().y), ax, ay, laser, ink, 1.0);
+                p.text(pos2(row.left() + 34.0, row.center().y), egui::Align2::LEFT_CENTER, tr(label), egui::FontId::proportional(14.0), ink);
+                if on && rr.clicked() {
+                    pick = Some(id);
+                }
+            }
+        });
+    });
+    let (menu_rect, button_rect) = (area.response.rect, resp.rect);
+    let clicked_elsewhere = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !menu_rect.contains(p) && !button_rect.contains(p)));
+    if clicked_elsewhere || ctx.input(|i| i.key_pressed(egui::Key::Escape)) || pick.is_some() {
+        app.move_menu_open = false;
+    }
+    match pick {
+        Some("move_to_laser") => app.move_to_laser(),
+        Some(id) if id.starts_with("laser_sel_") => app.laser_to_selection(id),
+        Some(id) => app.move_to_page(id),
+        None => {}
     }
 }
 
@@ -1857,7 +1980,7 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
         if gated(app, ui, "ungroup", |ui| arrange_icon(ui, ArrangeIcon::Ungroup, tr("Separa (⇧⌘G)"))) {
             app.ungroup();
         }
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(4.0));
         let aligns = [
             (0u8, tr("Allinea a sinistra (all'ultimo selezionato)")),
             (4, tr("Allinea centri orizzontali")),
@@ -1872,7 +1995,7 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
                 app.align(how);
             }
         }
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(4.0));
     }
     if shown.distribute {
         if gated(app, ui, "dist_h_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, true), tr("Distribuisci spaziatura orizzontale"))) {
@@ -1887,14 +2010,14 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
         if gated(app, ui, "dist_v_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, false), tr("Distribuisci centri verticali"))) {
             app.distribute(1, false);
         }
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(4.0));
         if gated(app, ui, "together_h", |ui| arrange_icon(ui, ArrangeIcon::Together(0), tr("Avvicina orizzontalmente"))) {
             app.move_together(0);
         }
         if gated(app, ui, "together_v", |ui| arrange_icon(ui, ArrangeIcon::Together(1), tr("Avvicina verticalmente"))) {
             app.move_together(1);
         }
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(4.0));
         // Shift keeps the proportions (queryKeyboardModifiers & ShiftModifier in 0x100715fac)
         let shift = ui.input(|i| i.modifiers.shift);
         if gated(app, ui, "same_w", |ui| arrange_icon(ui, ArrangeIcon::SameSize(0), tr("Stessa larghezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
@@ -1903,10 +2026,11 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
         if gated(app, ui, "same_h", |ui| arrange_icon(ui, ArrangeIcon::SameSize(1), tr("Stessa altezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
             app.make_same_size(1, shift);
         }
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(4.0));
         if gated(app, ui, "nest", |ui| arrange_icon(ui, ArrangeIcon::Nest, tr("Incorpora selezione nella destinazione (⇧⌘N)"))) {
             app.open_nest_dialog();
         }
+        move_button(app, ui);
     }
 }
 
