@@ -231,6 +231,11 @@ pub struct RayEtch {
     /// Organizza: the two-point tool's points, an arrange window (arrays, nesting).
     pub two_point: crate::organize::TwoPoint,
     pub arrange_dialog: Option<crate::organize::ArrangeDialog>,
+    /// Incorporamento (nesting.rs): its window's choices while open, and a true nest searching
+    pub nest_dialog: Option<crate::nesting::NestDialog>,
+    pub nest_job: Option<crate::nesting::NestJob>,
+    /// "Esporta": the format chosen while its window is open (export.rs)
+    pub export_choice: Option<crate::export::Format>,
     /// Strumenti laser: Stampa e taglia targets, and the rotary, taper and camera windows
     pub pnc: crate::lasertools::PrintCut,
     pub rotary_dialog: Option<crate::lasertools::Rotary>,
@@ -633,6 +638,9 @@ impl RayEtch {
             slot_dialog: None,
             two_point: Default::default(),
             arrange_dialog: None,
+            nest_dialog: None,
+            nest_job: None,
+            export_choice: None,
             pnc: Default::default(),
             rotary_dialog: None,
             taper_dialog: None,
@@ -2388,6 +2396,10 @@ impl RayEtch {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
+        // while a true nest searches the design isn't edited (its window has the buttons)
+        if self.nest_job.is_some() {
+            return;
+        }
         let typing = ctx.egui_wants_keyboard_input();
         let sc = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
         let cmd = Modifiers::COMMAND;
@@ -2462,7 +2474,7 @@ impl RayEtch {
             self.mirror_across_line();
         }
         if sc(cmd_shift, Key::N) && !self.selection.is_empty() {
-            self.arrange_dialog = Some(crate::organize::ArrangeDialog::nest_default());
+            self.open_nest_dialog();
         }
         if sc(cmd, Key::U) {
             self.ungroup();

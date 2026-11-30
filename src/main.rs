@@ -17,6 +17,8 @@ mod windowmenu;
 mod curves;
 mod shapetools;
 mod pages;
+mod nesting;
+mod export;
 mod bugreport;
 mod canvas;
 mod combine;
@@ -179,6 +181,10 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("deselect")) {
                 a.selection.clear();
             }
+            // RAYETCH_OPEN=exportwin (for testing): the Esporta window
+            if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("exportwin")) {
+                a.export_drawing();
+            }
             // RAYETCH_OPEN=offset (for testing): open the Offset dialog on the imported drawing
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("offset")) {
                 a.open_offset();
@@ -299,22 +305,64 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("nest")) {
                 use model::{Geometry, Shape};
                 let mut ids = Vec::new();
-                for k in 0..14 {
+                // nest,many: 60 objects, to see how the search keeps up
+                let count = if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("many")) { 60 } else { 14 };
+                // nest,stars: the person's picture 47: a drawn 280 × 154 mm sheet and 12 stars of
+                // several sizes beside it
+                let stars = std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("stars"));
+                if stars {
+                    ids.push(a.doc.add_shape(Shape::new(0, Geometry::Rect { w: 280.0, h: 154.0, radius: 0.0 }, 0, 140.0, 323.0)));
+                }
+                for k in 0..if stars { 12 } else { count } {
                     let (x, y) = (30.0 + (k * 37 % 300) as f64, 60.0 + (k * 53 % 280) as f64);
                     let g = match k % 3 {
+                        _ if stars => {
+                            let r = [12.0, 20.0, 28.0, 36.0][k % 4];
+                            Geometry::Star { points: 5, rx: r, ry: r, inner: 0.45, middle: None }
+                        }
                         0 => Geometry::Star { points: 5, rx: 30.0, ry: 30.0, inner: 0.4, middle: None },
                         1 => Geometry::Ellipse { rx: 25.0, ry: 15.0 },
                         _ => Geometry::Rect { w: 70.0, h: 20.0, radius: 0.0 },
                     };
+                    let (x, y) = if stars { (300.0 + (k % 3) as f64 * 35.0, 40.0 + (k / 3) as f64 * 45.0) } else { (x, y) };
                     ids.push(a.doc.add_shape(Shape::new(0, g, 0, x, y)));
                 }
+                // nest,target: a 200 × 150 mm rectangle selected too is the target they go into
+                if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("target")) {
+                    ids.push(a.doc.add_shape(Shape::new(0, Geometry::Rect { w: 200.0, h: 150.0, radius: 0.0 }, 1, 200.0, 150.0)));
+                }
                 a.selection = ids;
-                a.nest(2.0, 0.0, 4);
+                eprintln!("sheet: {:?}", a.sheet_candidate());
+                // nest,dialog: the window open; nest,quick: the quick nest; else the true nest for
+                // 2 s (nest,long: 10 s), turns allowed, 2 mm padding
+                let v = std::env::var("RAYETCH_OPEN").unwrap_or_default();
+                if v.contains("dialog") {
+                    a.open_nest_dialog();
+                    if let Some(d) = a.nest_dialog.as_mut() {
+                        d.o.quick = v.contains("quick");
+                    }
+                } else if v.contains("live") {
+                    // nest,live: the true nest's window while it searches
+                    let sheet = a.sheet_candidate().filter(|c| c.1).map(|c| c.0);
+                    a.start_nest(nesting::NestOptions { quick: false, padding: 2.0, lock_rotation: false, seconds: 45, ..Default::default() }, sheet);
+                } else {
+                    let seconds = if v.contains("long") { 10 } else if v.contains("express") { 15 } else if v.contains("standard") { 90 } else { 2 };
+                    let step = std::env::var("RAYETCH_NEST_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+                    let o = nesting::NestOptions { quick: v.contains("quick"), padding: 2.0, lock_rotation: false, seconds, step, ..Default::default() };
+                    let t0 = std::time::Instant::now();
+                    let tries = a.nest_blocking(o);
+                    eprintln!("nest: {} ({} layouts in {:.2} s)", a.status, tries, t0.elapsed().as_secs_f64());
+                }
                 // nest,check: report any two nested shapes whose outlines overlap
                 if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("check")) {
                     let n = a.doc.shapes.len();
+                    // the 200 × 150 target holds them all: it isn't an overlap
+                    let sheet = |s: &Shape| matches!(s.geom, Geometry::Rect { w, h, .. } if w == 200.0 && h == 150.0);
                     for i in 0..n {
                         for j in i + 1..n {
+                            if sheet(&a.doc.shapes[i]) || sheet(&a.doc.shapes[j]) {
+                                continue;
+                            }
                             let r = combine::combine(&a.doc.shapes[i].world_paths(), &a.doc.shapes[j].world_paths(), combine::CombineOp::Intersect);
                             if !r.is_empty() {
                                 eprintln!("overlap {i} {j}");

@@ -328,6 +328,10 @@ pub fn handle(app: &mut RayEtch, ctx: &egui::Context) {
 
 /// Run one menu action by its id (from the menu bar or the window's menu).
 pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
+    // while a true nest searches the design isn't edited (its window has the buttons)
+    if app.nest_job.is_some() {
+        return;
+    }
     {
         if let Some(t) = id.strip_prefix("tool_").and_then(|n| n.parse::<usize>().ok()).and_then(|n| crate::panels::TOOLBAR_TOOLS.get(n)) {
             app.tool = *t;
@@ -425,7 +429,7 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
             "auto_group" => app.auto_group(),
             "mirror_line" => app.mirror_across_line(),
             "two_point" => app.start_two_point(),
-            "nest" => app.arrange_dialog = Some(crate::organize::ArrangeDialog::nest_default()),
+            "nest" => app.open_nest_dialog(),
             "svgnest" => {
                 let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" })
                     .arg("https://svgnest.com")

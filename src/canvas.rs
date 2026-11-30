@@ -1296,6 +1296,8 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     if app.tool == Tool::Fillet {
         crate::shapetools::draw_corners(app, &painter, &xf);
     }
+    // the sheet an Incorporamento goes into, while its window is open or it runs
+    crate::nesting::draw_sheet(app, &painter, &xf);
 
     // laser head position
     if let Some(hp) = app.head_pos {

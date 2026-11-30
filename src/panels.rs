@@ -1722,6 +1722,7 @@ enum ArrangeIcon {
     Distribute(usize, bool),
     Together(usize),
     SameSize(usize),
+    Nest,
 }
 
 /// Arrange buttons drawn with shapes (the original's "Arrange" toolbar).
@@ -1834,6 +1835,14 @@ fn arrange_icon(ui: &mut egui::Ui, kind: ArrangeIcon, tip: &str) -> bool {
                 line([-11.0, 11.0], [11.0, 11.0], guide);
             }
         }
+        ArrangeIcon::Nest => {
+            // parts packed inside a dashed target (picture 45)
+            p.extend(egui::Shape::dashed_line(&[pos2(c.x - 10.0, c.y - 10.0), pos2(c.x + 10.0, c.y - 10.0), pos2(c.x + 10.0, c.y + 10.0), pos2(c.x - 10.0, c.y + 10.0), pos2(c.x - 10.0, c.y - 10.0)], guide, 2.0, 2.0));
+            let tri = |a: [f32; 2], b: [f32; 2], d: [f32; 2]| egui::Shape::convex_polygon(vec![pos2(c.x + a[0], c.y + a[1]), pos2(c.x + b[0], c.y + b[1]), pos2(c.x + d[0], c.y + d[1])], fg, Stroke::NONE);
+            p.add(tri([-7.5, -7.5], [-1.0, -7.5], [-7.5, -1.0]));
+            p.add(tri([-7.5, 7.5], [-1.0, 7.5], [-7.5, 1.0]));
+            p.add(egui::Shape::convex_polygon(vec![pos2(c.x + 4.0, c.y - 7.5), pos2(c.x + 7.5, c.y + 7.5), pos2(c.x + 0.5, c.y + 7.5)], Color32::TRANSPARENT, st));
+        }
     }
     resp.on_hover_text(tip).clicked()
 }
@@ -1893,6 +1902,10 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
         }
         if gated(app, ui, "same_h", |ui| arrange_icon(ui, ArrangeIcon::SameSize(1), tr("Stessa altezza (dell'ultimo selezionato; Maiusc: in proporzione)"))) {
             app.make_same_size(1, shift);
+        }
+        ui.separator();
+        if gated(app, ui, "nest", |ui| arrange_icon(ui, ArrangeIcon::Nest, tr("Incorpora selezione nella destinazione (⇧⌘N)"))) {
+            app.open_nest_dialog();
         }
     }
 }
@@ -3629,6 +3642,8 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     crate::filemenu::shortcuts_window(app, ctx);
     crate::toolsmenu::slot_window(app, ctx);
     crate::organize::windows(app, ctx);
+    crate::nesting::windows(app, ctx);
+    crate::export::window(app, ctx);
     crate::lasertools::windows(app, ctx);
     crate::webtools::manage_window(app, ctx);
     crate::webtools::pump(app, ctx);

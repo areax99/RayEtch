@@ -19,8 +19,6 @@ pub enum ArrangeDialog {
     Circular { count: usize, cx: f64, cy: f64, start: f64, end: f64, rotate: bool },
     /// "Copia lungo il percorso"
     AlongPath { count: usize, rotate: bool },
-    /// "Incorporamento" (nesting): spacing between parts, margin from the sheet's edge, turns
-    Nest { spacing: f64, margin: f64, turns: usize },
 }
 
 /// The arrays' last settings, kept like the original keeps them in its preferences.
@@ -29,7 +27,6 @@ pub enum ArrangeDialog {
 pub struct ArrayPrefs {
     pub grid: (usize, usize, f64, f64, bool, f64, f64, bool, bool),
     pub radial: (usize, f64, f64, bool),
-    pub nest: (f64, f64, usize),
 }
 
 impl Default for ArrayPrefs {
@@ -42,9 +39,6 @@ impl Default for ArrayPrefs {
             // RadialArrayDialog::Setup 0x1009ac370: 8 copies (+0x11c), 0° to 360° (+0x114/+0x118),
             // objects turned with their place (+0x120 = 1)
             radial: (8, 0.0, 360.0, true),
-            // NestingDialog::LoadFromPrefs 0x1008c57cc: spacing and margin 0 (+0x74/+0x7c);
-            // turns: every 90° (estimated)
-            nest: (0.0, 0.0, 4),
         }
     }
 }
@@ -72,11 +66,6 @@ impl ArrangeDialog {
         let (count, start, end, rotate) = array_prefs().radial;
         let c = app.doc.bbox_of(&app.selection).center();
         ArrangeDialog::Circular { count, cx: c[0], cy: c[1], start, end, rotate }
-    }
-
-    pub fn nest_default() -> Self {
-        let (spacing, margin, turns) = array_prefs().nest;
-        ArrangeDialog::Nest { spacing, margin, turns }
     }
 }
 
@@ -235,166 +224,6 @@ pub fn convex_hull(mut pts: Vec<P2>) -> Vec<P2> {
     upper.pop();
     lower.extend(upper);
     lower
-}
-
-/// One part to nest: its outlines (world mm) and the raster of each allowed turn.
-struct NestPart {
-    paths: Vec<Polyline>,
-    centre: P2,
-}
-
-/// A part drawn into cells `cell` mm wide, turned by `deg` about its centre and grown by `grow`
-/// cells all round: (width, height, filled cells row by row from the top, the turned outline's
-/// left and top in mm). Holes are filled in, as the original's nesting ignores them.
-fn raster_part(part: &NestPart, deg: f64, cell: f64, grow: usize) -> (usize, usize, Vec<bool>, f64, f64) {
-    let (sn, cs) = deg.to_radians().sin_cos();
-    let c = part.centre;
-    let turn = |p: &P2| [c[0] + (p[0] - c[0]) * cs - (p[1] - c[1]) * sn, c[1] + (p[0] - c[0]) * sn + (p[1] - c[1]) * cs];
-    let paths: Vec<Vec<P2>> = part.paths.iter().map(|pl| pl.pts.iter().map(turn).collect()).collect();
-    let (mut minx, mut maxx, mut miny, mut maxy) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-    for p in paths.iter().flatten() {
-        minx = minx.min(p[0]);
-        maxx = maxx.max(p[0]);
-        miny = miny.min(p[1]);
-        maxy = maxy.max(p[1]);
-    }
-    let w0 = (((maxx - minx) / cell).ceil() as usize).max(1);
-    let h0 = (((maxy - miny) / cell).ceil() as usize).max(1);
-    let mut base = vec![false; w0 * h0];
-    // inside any closed outline (holes filled), and every outline's own cells
-    for r in 0..h0 {
-        let y = maxy - (r as f64 + 0.5) * cell;
-        for (pi, pl) in part.paths.iter().enumerate() {
-            if !pl.closed {
-                continue;
-            }
-            let pts = &paths[pi];
-            let n = pts.len();
-            let mut xs: Vec<f64> = Vec::new();
-            for i in 0..n {
-                let (a, b) = (pts[i], pts[(i + 1) % n]);
-                if (a[1] > y) != (b[1] > y) {
-                    xs.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
-                }
-            }
-            xs.sort_by(|a, b| a.total_cmp(b));
-            for pair in xs.chunks(2) {
-                if let [x0, x1] = pair {
-                    let c0 = ((x0 - minx) / cell).floor().max(0.0) as usize;
-                    let c1 = (((x1 - minx) / cell).ceil() as usize).min(w0);
-                    for c in c0..c1 {
-                        base[r * w0 + c] = true;
-                    }
-                }
-            }
-        }
-    }
-    for (pi, pts) in paths.iter().enumerate() {
-        let n = pts.len();
-        let segs = if part.paths[pi].closed { n } else { n.saturating_sub(1) };
-        for i in 0..segs {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            let steps = (((b[0] - a[0]).abs().max((b[1] - a[1]).abs()) / cell * 2.0).ceil() as usize).max(1);
-            for t in 0..=steps {
-                let f = t as f64 / steps as f64;
-                let (x, y) = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f);
-                let c = (((x - minx) / cell) as usize).min(w0 - 1);
-                let r = (((maxy - y) / cell) as usize).min(h0 - 1);
-                base[r * w0 + c] = true;
-            }
-        }
-    }
-    if grow == 0 {
-        return (w0, h0, base, minx, maxy);
-    }
-    // grown by `grow` cells: the spacing kept round the part
-    let (w, h) = (w0 + 2 * grow, h0 + 2 * grow);
-    let mut out = vec![false; w * h];
-    for r in 0..h0 {
-        for c in 0..w0 {
-            if base[r * w0 + c] {
-                for rr in r..=r + 2 * grow {
-                    for cc in c..=c + 2 * grow {
-                        out[rr * w + cc] = true;
-                    }
-                }
-            }
-        }
-    }
-    (w, h, out, minx - grow as f64 * cell, maxy + grow as f64 * cell)
-}
-
-/// The sheet's filled cells, with for each row the next filled cell at or after each column,
-/// so a part can jump past what's in its way.
-struct Sheet {
-    w: usize,
-    h: usize,
-    next: Vec<Vec<u32>>,
-}
-
-impl Sheet {
-    fn new(w: usize, h: usize) -> Self {
-        Sheet { w, h, next: vec![(0..=w as u32).map(|_| w as u32).collect(); h] }
-    }
-
-    fn fill(&mut self, r: usize, c0: usize, c1: usize) {
-        let row = &mut self.next[r];
-        for c in c0..c1.min(self.w) {
-            row[c] = c as u32;
-        }
-        // the cells before the run now meet it
-        let mut c = c0;
-        while c > 0 {
-            c -= 1;
-            if row[c] == c as u32 {
-                break;
-            }
-            row[c] = row[c].min(c0 as u32);
-        }
-    }
-}
-
-/// Runs of filled cells per row of a raster: (row, first, past the end).
-fn runs(w: usize, h: usize, cells: &[bool]) -> Vec<(usize, usize, usize)> {
-    let mut v = Vec::new();
-    for r in 0..h {
-        let mut c = 0;
-        while c < w {
-            if cells[r * w + c] {
-                let s = c;
-                while c < w && cells[r * w + c] {
-                    c += 1;
-                }
-                v.push((r, s, c));
-            } else {
-                c += 1;
-            }
-        }
-    }
-    v
-}
-
-/// The top-most, then left-most place where `part_runs` fits (bottom-left fill seen from the
-/// top-left corner of the sheet): (column, row).
-fn first_fit(sheet: &Sheet, w: usize, h: usize, part_runs: &[(usize, usize, usize)], margin: usize) -> Option<(usize, usize)> {
-    if w + 2 * margin > sheet.w || h + 2 * margin > sheet.h {
-        return None;
-    }
-    for y in margin..=sheet.h - h - margin {
-        let mut x = margin;
-        'col: while x + w + margin <= sheet.w {
-            for &(r, a, b) in part_runs {
-                let o = sheet.next[y + r][x + a] as usize;
-                if o < x + b {
-                    x = o + 1 - a.min(o + 1);
-                    x = x.max(o + 1 - a);
-                    continue 'col;
-                }
-            }
-            return Some((x, y));
-        }
-    }
-    None
 }
 
 impl RayEtch {
@@ -814,76 +643,6 @@ impl RayEtch {
         self.status = if on { tr("Forme bloccate") } else { tr("Forme sbloccate") }.into();
     }
 
-    /// "Incorporamento" (⇧⌘N): the selected objects packed into the work area by their real
-    /// outlines (as the original's true-shape nesting, which leaves holes empty): biggest first,
-    /// each at the top-most, left-most place it fits, trying `turns` orientations; `spacing`
-    /// between parts and `margin` from the edge.
-    pub fn nest(&mut self, spacing: f64, margin: f64, turns: usize) {
-        let items: Vec<Vec<u64>> = self.selection_items().into_iter().filter(|ids| self.doc.shapes.iter().any(|s| ids.contains(&s.id) && !s.locked)).collect();
-        if items.is_empty() {
-            return;
-        }
-        save_array_prefs(|p| p.nest = (spacing, margin, turns));
-        let (w_mm, h_mm) = (self.doc.device.width, self.doc.device.height);
-        // cells small enough for detail, few enough to stay quick (estimated: about 600 000)
-        let cell = ((w_mm * h_mm / 600_000.0).sqrt()).max(0.25);
-        let (sw, sh) = ((w_mm / cell).floor() as usize, (h_mm / cell).floor() as usize);
-        let mut sheet = Sheet::new(sw, sh);
-        let parts: Vec<NestPart> = items
-            .iter()
-            .map(|ids| {
-                let paths: Vec<Polyline> = self.doc.shapes.iter().filter(|s| ids.contains(&s.id)).flat_map(|s| s.world_paths()).collect();
-                let b = self.doc.bbox_of(ids);
-                NestPart { paths, centre: b.center() }
-            })
-            .collect();
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        let area = |i: usize| self.doc.bbox_of(&items[i]).w() * self.doc.bbox_of(&items[i]).h();
-        order.sort_by(|a, b| area(*b).total_cmp(&area(*a)));
-        let grow = (spacing / cell).ceil() as usize;
-        let margin_cells = (margin / cell).ceil() as usize;
-        let angles: Vec<f64> = (0..turns.max(1)).map(|k| 360.0 * k as f64 / turns.max(1) as f64).collect();
-        self.checkpoint_now();
-        let mut placed = 0;
-        for i in order {
-            let mut best: Option<(usize, usize, f64, f64, f64, usize, usize, Vec<bool>)> = None;
-            for &deg in &angles {
-                // the spacing is kept by placing the grown raster, then marking the plain one
-                let (gw, gh, grown, left, top) = raster_part(&parts[i], deg, cell, grow);
-                let gruns = runs(gw, gh, &grown);
-                if let Some((x, y)) = first_fit(&sheet, gw, gh, &gruns, margin_cells.saturating_sub(grow)) {
-                    if best.as_ref().is_none_or(|b| (y, x) < (b.1, b.0)) {
-                        let (pw, ph, plain, _, _) = raster_part(&parts[i], deg, cell, 0);
-                        let _ = (pw, ph);
-                        best = Some((x, y, deg, left, top, gw, gh, plain));
-                    }
-                }
-            }
-            let Some((x, y, deg, left, top, _gw, _gh, plain)) = best else { continue };
-            let (pw, ph, _, _, _) = raster_part(&parts[i], deg, cell, 0);
-            for (r, a, b) in runs(pw, ph, &plain) {
-                sheet.fill(y + grow + r, x + grow + a, x + grow + b);
-            }
-            // where the turned part's top-left goes, in mm
-            let target = [(x as f64) * cell, h_mm - (y as f64) * cell];
-            let d = [target[0] - left, target[1] - top];
-            let c = parts[i].centre;
-            for s in self.doc.shapes.iter_mut().filter(|s| items[i].contains(&s.id) && !s.locked) {
-                if deg != 0.0 {
-                    s.rotate_about(deg, c);
-                }
-                s.tx += d[0];
-                s.ty += d[1];
-            }
-            placed += 1;
-        }
-        self.dirty = true;
-        self.status = if placed < items.len() {
-            trf("Incorporamento: {} di {} oggetti nell'area di lavoro (gli altri non entrano).", &[&placed, &items.len()])
-        } else {
-            trf("Incorporamento fatto: {} oggetti", &[&placed])
-        };
-    }
 }
 
 /// "Rotazione / scala a due punti" on the canvas.
@@ -945,7 +704,6 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
         ArrangeDialog::Grid { .. } => tr("Griglia / Matrice"),
         ArrangeDialog::Circular { .. } => tr("Matrice circolare"),
         ArrangeDialog::AlongPath { .. } => tr("Copia lungo il percorso"),
-        ArrangeDialog::Nest { .. } => tr("Incorporamento"),
     };
     crate::theme::centered(ctx, "arrange", egui::Window::new(title).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
         ui.set_min_width(360.0);
@@ -1013,31 +771,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                 ui.checkbox(rotate, tr("Ruota le copie seguendo il percorso"));
                 ui.end_row();
             }
-            ArrangeDialog::Nest { spacing, margin, turns } => {
-                ui.label(tr("Spaziatura tra le parti"));
-                ui.add(crate::i18n::dv(spacing).speed(0.1).range(0.0..=100.0).max_decimals(2).suffix(" mm"));
-                ui.end_row();
-                ui.label(tr("Margine dal bordo"));
-                ui.add(crate::i18n::dv(margin).speed(0.1).range(0.0..=100.0).max_decimals(2).suffix(" mm"));
-                ui.end_row();
-                ui.label(tr("Orientamenti"));
-                egui::ComboBox::from_id_salt("nest_turns").selected_text(match *turns {
-                    1 => tr("Nessuna rotazione"),
-                    2 => tr("0° e 180°"),
-                    4 => tr("Ogni 90°"),
-                    _ => tr("Ogni 45°"),
-                }).show_ui(ui, |ui| {
-                    ui.selectable_value(turns, 1, tr("Nessuna rotazione"));
-                    ui.selectable_value(turns, 2, tr("0° e 180°"));
-                    ui.selectable_value(turns, 4, tr("Ogni 90°"));
-                    ui.selectable_value(turns, 8, tr("Ogni 45°"));
-                });
-                ui.end_row();
-            }
         });
-        if matches!(d, ArrangeDialog::Nest { .. }) {
-            ui.label(egui::RichText::new(tr("Le parti si incastrano secondo la loro forma reale, dalla più grande, in alto a sinistra dell'area di lavoro. I fori interni restano vuoti.")).small().color(crate::theme::p().text_dim));
-        }
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button(tr("OK")).clicked() {
@@ -1055,7 +789,6 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
             }
             ArrangeDialog::Circular { count, cx, cy, start, end, rotate } => app.circular_array(count, cx, cy, start, end, rotate),
             ArrangeDialog::AlongPath { count, rotate } => app.copy_along_path(count, rotate),
-            ArrangeDialog::Nest { spacing, margin, turns } => app.nest(spacing, margin, turns),
         },
         Some(false) => {}
         None if open => app.arrange_dialog = Some(d),
@@ -1068,27 +801,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hull_reflect_and_nesting() {
+    fn hull_and_reflect() {
         let h = convex_hull(vec![[0.0, 0.0], [2.0, 0.0], [1.0, 1.0], [2.0, 2.0], [0.0, 2.0]]);
         assert_eq!(h.len(), 4);
         let r = reflect([1.0, 2.0], [0.0, 0.0], [10.0, 0.0]);
         assert!((r[0] - 1.0).abs() < 1e-9 && (r[1] + 2.0).abs() < 1e-9);
-        // two 4×2 cell blocks in a 6-wide sheet: the second goes under the first
-        let mut sheet = Sheet::new(6, 6);
-        let block = vec![true; 8];
-        let rr = runs(4, 2, &block);
-        let (x, y) = first_fit(&sheet, 4, 2, &rr, 0).unwrap();
-        assert_eq!((x, y), (0, 0));
-        for (r, a, b) in &rr {
-            sheet.fill(y + r, x + a, x + b);
-        }
-        assert_eq!(first_fit(&sheet, 4, 2, &rr, 0), Some((0, 2)));
-        // an L leaves room: a 2×2 block fits beside its short arm
-        let mut s2 = Sheet::new(4, 4);
-        let l = [true, true, false, false, true, true, false, false, true, true, true, true, true, true, true, true];
-        for (r, a, b) in runs(4, 4, &l) {
-            s2.fill(r, a, b);
-        }
-        assert_eq!(first_fit(&s2, 2, 2, &runs(2, 2, &[true; 4]), 0), Some((2, 0)));
     }
 }

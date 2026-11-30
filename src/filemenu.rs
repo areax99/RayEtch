@@ -177,34 +177,6 @@ impl RayEtch {
         }
     }
 
-    /// "Esporta" (⌥X): the drawing as SVG or DXF, by the extension chosen.
-    pub fn export_drawing(&mut self) {
-        let Some(p) = rfd::FileDialog::new().add_filter("SVG", &["svg"]).add_filter("DXF", &["dxf"]).set_file_name("design.svg").save_file() else { return };
-        let dxf = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-        let text = if dxf { self.dxf_text() } else { self.svg_text() };
-        match std::fs::write(&p, text) {
-            Ok(()) => self.status = trf("Esportato {}", &[&p.display()]),
-            Err(e) => self.status = trf("Esportazione non riuscita: {}", &[&e]),
-        }
-    }
-
-    /// The drawing as DXF (R12 POLYLINEs, one DXF layer per cut layer, mm).
-    pub fn dxf_text(&self) -> String {
-        let mut s = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
-        for sh in self.doc.shapes.iter().filter(|s| !matches!(s.geom, Geometry::Image { .. })) {
-            let layer = crate::model::layer_name(sh.layer);
-            for pl in sh.world_paths() {
-                s += &format!("0\nPOLYLINE\n8\n{layer}\n66\n1\n70\n{}\n", if pl.closed { 1 } else { 0 });
-                for p in &pl.pts {
-                    s += &format!("0\nVERTEX\n8\n{layer}\n10\n{:.4}\n20\n{:.4}\n", p[0], p[1]);
-                }
-                s += &format!("0\nSEQEND\n8\n{layer}\n");
-            }
-        }
-        s += "0\nENDSEC\n0\nEOF\n";
-        s
-    }
-
     /// "Stampa (solo nero)" / "Stampa (mantieni i colori)": the work area 1:1 as a PDF, lines
     /// "Larghezza linea di stampa" wide, opened in the system's viewer to print. Pictures are
     /// left out (estimated: the original prints through Qt's print dialog).
