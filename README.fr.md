@@ -17,6 +17,7 @@ Développée en **Rust**.
 - **Traitement par calques :** 30 calques de traitement et deux calques d'outils exclus de la sortie, avec réglage de la vitesse, de la puissance, des passes et de l'intervalle de balayage.
 - **Découpe et gravure :** modes Ligne, Remplissage, Remplissage décalé et Image ; traitement des images par seuillage, tramage et niveaux de gris.
 - **Importation :** SVG, DXF, formats d'image courants et autres formats vectoriels, de projet, 3D et PCB, avec des niveaux de prise en charge variables.
+- **xTool et LightBurn :** importez les formes vectorielles des projets xTool (`.xs`, `.xcs`). Ouvrez les projets LightBurn (`.lbrn`, `.lbrn2`) avec leurs groupes et leurs paramètres de calque.
 - **Projets et exportation :** enregistrement et ouverture des projets `.rayetch` ; exportation SVG et G-code.
 - **Aperçu du travail :** parcours animés, déplacements sans gravure, visualisation de la puissance et estimation des temps de traitement.
 - **Commande du laser :** connexion série aux contrôleurs GRBL, GRBL-M3 et grblHAL ; détection des périphériques, configuration manuelle, déplacements manuels, cadrage, démarrage, pause et arrêt du travail.

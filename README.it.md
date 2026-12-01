@@ -17,6 +17,7 @@ Sviluppata in **Rust**.
 - **Lavorazione per livelli:** 30 livelli di lavorazione e due livelli strumento esclusi dall'output, con impostazioni di velocità, potenza, passate e intervallo di scansione.
 - **Taglio e incisione:** modalità Linea, Riempimento, Riempimento offset e Immagine; elaborazione delle immagini a soglia, con dithering e in scala di grigi.
 - **Importazione:** SVG, DXF, formati immagine comuni e ulteriori formati vettoriali, di progetto, 3D e PCB, con livelli di supporto variabili.
+- **xTool e LightBurn:** importa le forme vettoriali dai progetti xTool (`.xs`, `.xcs`). Apri i progetti LightBurn (`.lbrn`, `.lbrn2`) con i gruppi e le impostazioni dei livelli.
 - **Progetti ed esportazione:** salvataggio e riapertura di progetti `.rayetch`; esportazione SVG e G-code.
 - **Anteprima del lavoro:** percorsi animati, spostamenti a vuoto, visualizzazione della potenza e stima dei tempi di lavorazione.
 - **Controllo laser:** collegamento seriale a controller GRBL, GRBL-M3 e grblHAL; ricerca delle periferiche, configurazione manuale, spostamenti manuali, inquadratura e avvio, pausa e arresto del lavoro.

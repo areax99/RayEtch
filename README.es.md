@@ -17,6 +17,7 @@ Desarrollada en **Rust**.
 - **Procesamiento por capas:** 30 capas de procesamiento y dos capas de herramientas excluidas de la salida, con ajustes de velocidad, potencia, pasadas e intervalo de barrido.
 - **Corte y grabado:** modos Línea, Relleno, Relleno con desplazamiento e Imagen; procesamiento de imágenes por umbral, tramado y escala de grises.
 - **Importación:** SVG, DXF, formatos de imagen habituales y otros formatos vectoriales, de proyecto, 3D y PCB, con distintos niveles de compatibilidad.
+- **xTool y LightBurn:** importa las formas vectoriales de los proyectos de xTool (`.xs`, `.xcs`). Abre los proyectos de LightBurn (`.lbrn`, `.lbrn2`) con sus grupos y ajustes de capa.
 - **Proyectos y exportación:** guardar y abrir proyectos `.rayetch`; exportar SVG y G-code.
 - **Vista previa:** trayectorias animadas, desplazamientos sin grabado, visualización de la potencia y estimación de los tiempos de procesamiento.
 - **Control del láser:** conexión serie con controladores GRBL, GRBL-M3 y grblHAL; búsqueda de dispositivos, configuración manual, movimientos manuales, encuadre e inicio, pausa y detención del trabajo.

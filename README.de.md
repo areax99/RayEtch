@@ -17,6 +17,7 @@ Entwickelt in **Rust**.
 - **Ebenenbasierte Bearbeitung:** 30 Bearbeitungsebenen und zwei nicht ausgegebene Werkzeugebenen mit Einstellungen für Geschwindigkeit, Leistung, Durchgänge und Scanintervall.
 - **Schneiden und Gravieren:** Modi Linie, Füllung, Versatzfüllung und Bild; Bildverarbeitung mit Schwellenwert, Dithering und Graustufen.
 - **Import:** SVG, DXF, gängige Bildformate sowie weitere Vektor-, Projekt-, 3D- und PCB-Formate mit unterschiedlichem Unterstützungsumfang.
+- **xTool und LightBurn:** Vektorformen aus xTool-Projekten (`.xs`, `.xcs`) importieren und LightBurn-Projekte (`.lbrn`, `.lbrn2`) mit ihren Gruppen und Ebeneneinstellungen öffnen.
 - **Projekte und Export:** `.rayetch`-Projekte speichern und öffnen; SVG und G-Code exportieren.
 - **Auftragsvorschau:** animierte Werkzeugwege, Leerfahrten, Leistungsdarstellung und geschätzte Bearbeitungszeiten.
 - **Lasersteuerung:** serielle Verbindung zu GRBL-, GRBL-M3- und grblHAL-Controllern; Gerätesuche, manuelle Einrichtung, manuelle Verfahrbewegungen, Rahmenfahrt sowie Start, Pause und Stopp des Auftrags.

@@ -28,6 +28,7 @@ A familiar, LightBurn-style workflow: design, organize layers, set power and spe
 - **Layer-based processing:** 30 processing layers and two non-output tool layers, with speed, power, passes, and scan interval settings.
 - **Cutting and engraving:** Line, Fill, Offset Fill, and Image modes; threshold, dithering, and grayscale image processing.
 - **File import:** SVG, DXF, common bitmap formats, and additional vector, project, 3D, and PCB formats, with varying levels of support.
+- **xTool and LightBurn:** Import vector shapes from xTool projects (`.xs`, `.xcs`). Open LightBurn projects (`.lbrn`, `.lbrn2`) with their groups and layer settings.
 - **Projects and export:** save and reopen `.rayetch` projects; export SVG and G-code.
 - **Job preview:** animated toolpaths, travel moves, power shading, and estimated processing times.
 - **Laser control:** serial connection to GRBL, GRBL-M3, and grblHAL controllers; device discovery, manual configuration, jogging, framing, and job start, pause, and stop.
