@@ -1,5 +1,6 @@
-//! Draws the icon of saved RayEtch projects (.rayetch files): a light page with a folded
-//! corner, RayEtch's orange diamond and laser beam, and an orange band at the bottom.
+//! Draws the icon of saved RayEtch projects (.rayetch files) the way macOS draws document icons:
+//! a white page with rounded corners and a folded top-right corner, the app icon in the middle
+//! and the file type ("RAYETCH") in grey under it.
 //! Writes assets/document.png (1024×1024, for macOS and Linux) and assets/document.ico
 //! (16…256 px, for Windows).
 //!
@@ -23,110 +24,183 @@ fn over(bottom: [f32; 4], top: [f32; 4]) -> [f32; 4] {
     [c(0), c(1), c(2), a]
 }
 
-// Page outline (a portrait sheet, like macOS document icons) and its folded corner.
-const X0: f32 = 196.0;
-const X1: f32 = 828.0;
-const Y0: f32 = 80.0;
-const Y1: f32 = 944.0;
-const FOLD: f32 = 190.0;
-const R: f32 = 28.0;
+// The page: a portrait sheet with rounded corners, its top-right corner folded down.
+const X0: f32 = 206.0;
+const X1: f32 = 818.0;
+const Y0: f32 = 70.0;
+const Y1: f32 = 954.0;
+const FOLD: f32 = 170.0;
+const R: f32 = 44.0;
 
-fn in_page(x: f32, y: f32) -> bool {
+/// Inside the rounded sheet, before the corner is folded.
+fn in_sheet(x: f32, y: f32) -> bool {
     if x < X0 || x > X1 || y < Y0 || y > Y1 {
         return false;
     }
-    // the folded corner is cut off the top right
-    if (X1 - x) + (y - Y0) < FOLD {
-        return false;
-    }
-    // rounded bottom corners and top-left corner
-    for (cx, cy) in [(X0 + R, Y0 + R), (X0 + R, Y1 - R), (X1 - R, Y1 - R)] {
-        let qx = if cx < 512.0 { x < cx } else { x > cx };
-        let qy = if cy < 512.0 { y < cy } else { y > cy };
-        if qx && qy && (x - cx).powi(2) + (y - cy).powi(2) > R * R {
-            return false;
-        }
-    }
-    true
+    let cx = x.clamp(X0 + R, X1 - R);
+    let cy = y.clamp(Y0 + R, Y1 - R);
+    (x - cx).powi(2) + (y - cy).powi(2) <= R * R
 }
 
-fn sample(x: f32, y: f32) -> [f32; 4] {
-    let mut px = [0.0f32; 4];
-    // soft shadow under the page
-    let sx = x - 6.0;
-    let sy = y - 14.0;
-    if in_page(sx, sy) {
-        px = [0.0, 0.0, 0.0, 0.22];
-    }
-    if !in_page(x, y) {
-        // the folded flap: a triangle under the cut, darker paper
-        let in_flap = x <= X1 && y >= Y0 && (X1 - x) + (y - Y0) < FOLD && x >= X1 - FOLD && y <= Y0 + FOLD;
-        if in_flap {
-            let t = ((X1 - x) - (y - Y0)).abs() / FOLD;
-            return over(px, mix([0.80, 0.82, 0.86, 1.0], [0.70, 0.72, 0.77, 1.0], t));
-        }
-        return px;
-    }
-    // paper, slightly cooler at the bottom, thin grey edge
-    let t = (y - Y0) / (Y1 - Y0);
-    let mut c = mix([0.98, 0.98, 0.99, 1.0], [0.91, 0.92, 0.94, 1.0], t);
-    let edge = !in_page(x - 6.0, y) || !in_page(x + 6.0, y) || !in_page(x, y - 6.0) || !in_page(x, y + 6.0);
-    if edge {
-        c = mix(c, [0.62, 0.64, 0.68, 1.0], 0.7);
-    }
-    px = over(px, c);
+/// Inside the page as it is seen: the sheet without the corner cut off by the fold.
+fn in_page(x: f32, y: f32) -> bool {
+    in_sheet(x, y) && (X1 - x) + (y - Y0) >= FOLD
+}
 
-    // faint design lines on the sheet, like a cut layout
-    let (cx, cy) = (512.0, 470.0);
-    for (ly, w) in [(250.0, 180.0), (290.0, 120.0)] {
-        if (y - ly).abs() < 5.0 && (x - (X0 + 70.0)) >= 0.0 && x < X0 + 70.0 + w {
-            px = over(px, [0.55, 0.58, 0.64, 0.6]);
+/// Inside the folded flap: the cut-off corner turned down onto the page.
+fn in_flap(x: f32, y: f32) -> bool {
+    x <= X1 && y >= Y0 && (X1 - x) + (y - Y0) >= FOLD && x >= X1 - FOLD && y <= Y0 + FOLD
+}
+
+/// The file type written under the app icon, as filled outlines.
+struct Label {
+    polys: Vec<Vec<[f32; 2]>>,
+}
+
+impl Label {
+    fn new(text: &str, cap: f32, centre_x: f32, baseline: f32) -> Label {
+        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).expect("built-in font");
+        let scale = cap / face.capital_height().unwrap_or(700) as f32;
+        let tracking = cap * 0.08;
+        let advance = |c: char| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(0) as f32 * scale;
+        let width: f32 = text.chars().map(advance).sum::<f32>() + tracking * (text.chars().count() as f32 - 1.0);
+        let mut pen = centre_x - width / 2.0;
+        let mut polys = Vec::new();
+        for c in text.chars() {
+            if let Some(g) = face.glyph_index(c) {
+                let mut b = Outline { polys: Vec::new(), cur: Vec::new(), ox: pen, oy: baseline, s: scale, last: [0.0; 2] };
+                face.outline_glyph(g, &mut b);
+                b.close();
+                polys.extend(b.polys);
+            }
+            pen += advance(c) + tracking;
         }
+        Label { polys }
     }
 
-    // glow, beam and diamond: the same mark as the app icon, smaller
-    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
-    px = over(px, [1.0, 0.48, 0.14, (1.0 - d / 260.0).max(0.0).powi(2) * 0.35]);
-    let (a, b) = (150.0, 190.0);
-    let diamond_top = cy - b;
-    if y >= 300.0 && y <= diamond_top + 14.0 {
-        let fade = ((y - 300.0) / 60.0).clamp(0.0, 1.0);
-        let dx = (x - cx).abs();
-        px = over(px, [1.0, 0.45, 0.12, (1.0 - dx / 24.0).max(0.0).powi(2) * 0.8 * fade]);
-        if dx <= 5.0 {
-            px = over(px, [1.0, 0.6, 0.3, fade]);
-        }
-    }
-    let k = (x - cx).abs() / a + (y - cy).abs() / b;
-    if k <= 1.0 {
-        let shade = (y - (cy - b)) / (2.0 * b);
-        let mut c = mix([1.0, 0.62, 0.25, 1.0], [0.78, 0.22, 0.08, 1.0], shade);
-        if x < cx {
-            c = mix(c, [1.0, 0.85, 0.6, 1.0], 0.18);
-        }
-        if k > 0.96 {
-            c = mix(c, [0.62, 0.18, 0.06, 1.0], 0.6);
-        }
-        px = over(px, c);
-    }
-    let hs = ((x - cx).powi(2) + (y - (cy - b + 8.0)).powi(2)).sqrt();
-    px = over(px, [1.0, 0.97, 0.9, (1.0 - hs / 28.0).max(0.0)]);
-
-    // orange band at the bottom with three white "file" marks, so the type reads at small sizes
-    if y >= 730.0 && y <= 850.0 {
-        let band = mix([0.98, 0.50, 0.15, 1.0], [0.85, 0.30, 0.08, 1.0], (y - 730.0) / 120.0);
-        px = over(px, band);
-        for bx in [372.0, 512.0, 652.0] {
-            let k = (x - bx).abs() / 34.0 + (y - 790.0).abs() / 40.0;
-            if k <= 1.0 {
-                px = over(px, [1.0, 1.0, 1.0, 0.92]);
+    /// Inside a letter, or within `grow` of its edge (the font is light; this makes it medium).
+    fn covers(&self, x: f32, y: f32, grow: f32) -> bool {
+        let mut winding = 0;
+        for p in &self.polys {
+            for i in 0..p.len() {
+                let a = p[i];
+                let b = p[(i + 1) % p.len()];
+                if (a[1] <= y) != (b[1] <= y) {
+                    let t = (y - a[1]) / (b[1] - a[1]);
+                    if x < a[0] + t * (b[0] - a[0]) {
+                        winding += if b[1] > a[1] { 1 } else { -1 };
+                    }
+                }
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx * dx + dy * dy;
+                let t = if len > 0.0 { (((x - a[0]) * dx + (y - a[1]) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+                if (x - a[0] - t * dx).powi(2) + (y - a[1] - t * dy).powi(2) < grow * grow {
+                    return true;
+                }
             }
         }
+        winding != 0
+    }
+}
+
+struct Outline {
+    polys: Vec<Vec<[f32; 2]>>,
+    cur: Vec<[f32; 2]>,
+    ox: f32,
+    oy: f32,
+    s: f32,
+    last: [f32; 2],
+}
+
+impl Outline {
+    fn pt(&self, x: f32, y: f32) -> [f32; 2] {
+        [self.ox + x * self.s, self.oy - y * self.s]
+    }
+    fn close(&mut self) {
+        if self.cur.len() > 2 {
+            self.polys.push(std::mem::take(&mut self.cur));
+        }
+        self.cur.clear();
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.close();
+        self.last = self.pt(x, y);
+        self.cur.push(self.last);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.last = self.pt(x, y);
+        self.cur.push(self.last);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (p0, p1, p2) = (self.last, self.pt(x1, y1), self.pt(x, y));
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            self.cur.push([u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1]]);
+        }
+        self.last = p2;
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let (p0, p1, p2, p3) = (self.last, self.pt(x1, y1), self.pt(x2, y2), self.pt(x, y));
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            let u = 1.0 - t;
+            let f = |k: usize| u * u * u * p0[k] + 3.0 * u * u * t * p1[k] + 3.0 * u * t * t * p2[k] + t * t * t * p3[k];
+            self.cur.push([f(0), f(1)]);
+        }
+        self.last = p3;
+    }
+    fn close(&mut self) {
+        Outline::close(self);
+    }
+}
+
+fn sample(x: f32, y: f32, label: &Label) -> [f32; 4] {
+    let mut px = [0.0f32; 4];
+    // soft shadow under the page
+    for (d, a) in [(10.0, 0.05), (6.0, 0.07), (3.0, 0.10)] {
+        if in_page(x, y - d) || in_flap(x, y - d) {
+            px = over(px, [0.0, 0.0, 0.0, a]);
+        }
+    }
+    if in_flap(x, y) {
+        // the flap: light grey paper, a little darker toward the fold line
+        let k = ((X1 - x) + (y - Y0) - FOLD).max(0.0) / FOLD;
+        let mut c = mix([0.84, 0.85, 0.87, 1.0], [0.93, 0.93, 0.95, 1.0], k * 2.0);
+        // thin edge along the two outer sides of the flap
+        if x < X1 - FOLD + 4.0 || y > Y0 + FOLD - 4.0 {
+            c = mix(c, [0.70, 0.71, 0.74, 1.0], 0.6);
+        }
+        return over(px, c);
+    }
+    if !in_page(x, y) {
+        return px;
+    }
+    // white paper with a thin grey edge, and the fold's shadow on the page
+    let mut c = [0.985, 0.985, 0.99, 1.0];
+    let edge = !in_sheet(x - 4.0, y) || !in_sheet(x + 4.0, y) || !in_sheet(x, y - 4.0) || !in_sheet(x, y + 4.0);
+    if edge {
+        c = mix(c, [0.74, 0.75, 0.78, 1.0], 0.7);
+    }
+    // the flap's soft shadow on the page
+    for (d, a) in [(14.0, 0.10), (8.0, 0.12), (4.0, 0.14)] {
+        if in_flap(x + d * 0.4, y - d) {
+            c = mix(c, [0.0, 0.0, 0.0, 1.0], a);
+        }
+    }
+    px = over(px, c);
+    // the file type in grey
+    if y > 640.0 && y < 760.0 && label.covers(x, y, 2.2) {
+        px = over(px, [0.62, 0.63, 0.66, 1.0]);
     }
     px
 }
 
 fn main() {
+    let label = Label::new("RAYETCH", 64.0, 512.0, 735.0);
     let s = 4;
     let mut img = RgbaImage::new(N, N);
     for py in 0..N {
@@ -134,7 +208,7 @@ fn main() {
             let mut acc = [0.0f32; 4];
             for j in 0..s {
                 for i in 0..s {
-                    let c = sample(pxl as f32 + (i as f32 + 0.5) / s as f32, py as f32 + (j as f32 + 0.5) / s as f32);
+                    let c = sample(pxl as f32 + (i as f32 + 0.5) / s as f32, py as f32 + (j as f32 + 0.5) / s as f32, &label);
                     acc[0] += c[0] * c[3];
                     acc[1] += c[1] * c[3];
                     acc[2] += c[2] * c[3];
@@ -147,6 +221,28 @@ fn main() {
             img.put_pixel(pxl, py, Rgba([un(acc[0]), un(acc[1]), un(acc[2]), (a * 255.0).round() as u8]));
         }
     }
+
+    // the app icon in the middle of the page (its rounded square, without the icon's margin)
+    let app = image::open("assets/icon.png").expect("assets/icon.png").to_rgba8();
+    let (m, w) = (100u32, 824u32);
+    let square = image::imageops::crop_imm(&app, m, m, w, w).to_image();
+    let size = 330u32;
+    let small = image::imageops::resize(&square, size, size, FilterType::Lanczos3);
+    // a soft shadow under it, then the icon
+    let (ix, iy) = (512 - size as i64 / 2, 420 - size as i64 / 2);
+    for (y, row) in small.rows().enumerate() {
+        for (x, p) in row.enumerate() {
+            for (dy, a) in [(8i64, 0.06f32), (4, 0.08)] {
+                let (tx, ty) = (ix + x as i64, iy + y as i64 + dy);
+                let b = img.get_pixel(tx as u32, ty as u32).0;
+                let bot = [b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0];
+                let o = over(bot, [0.0, 0.0, 0.0, a * p.0[3] as f32 / 255.0]);
+                img.put_pixel(tx as u32, ty as u32, Rgba(o.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)));
+            }
+        }
+    }
+    image::imageops::overlay(&mut img, &small, ix, iy);
+
     std::fs::create_dir_all("assets").expect("assets folder");
     img.save("assets/document.png").expect("write assets/document.png");
 

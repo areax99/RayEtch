@@ -171,8 +171,12 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
         {
             let mut a = app::RayEtch::new(cc, screenshot);
             if let Some(p) = open_file {
+                let lightburn = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("lbrn") || e.eq_ignore_ascii_case("lbrn2"));
                 if fileicon::is_project(&p) {
                     a.open_path_now(p);
+                } else if lightburn {
+                    // a LightBurn project opened from the Finder or "Apri con" opens as a project
+                    a.open_lightburn(p);
                 } else {
                     a.import_path(&p);
                 }

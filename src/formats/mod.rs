@@ -9,6 +9,7 @@ pub mod pdf;
 pub mod project;
 pub mod ruida;
 pub mod vector;
+pub mod xtool;
 
 use crate::i18n::{tr, trf};
 use crate::model::{BBox, Geometry, Polyline, Shape};
@@ -32,7 +33,7 @@ pub enum Imported {
 /// The file groups of the original's Import dialog, in its order (picture 18 of the person).
 pub const IMAGE_EXTS: &[&str] = &["bmp", "jpg", "jpeg", "png", "gif", "tif", "tiff", "tga", "webp"];
 pub const VECTOR_EXTS: &[&str] =
-    &["ai", "pdf", "eps", "cdr", "sc", "dxf", "gc", "gcode", "nc", "hpgl", "plt", "lbrn", "lbrn2", "mage", "lbt", "rd", "rld", "scpro2", "svg"];
+    &["ai", "pdf", "eps", "cdr", "sc", "dxf", "gc", "gcode", "nc", "hpgl", "plt", "lbrn", "lbrn2", "mage", "lbt", "rd", "rld", "scpro2", "svg", "xs", "xcs"];
 pub const MODEL_EXTS: &[&str] = &["3mf", "amf", "obj", "off", "ply", "stl"];
 pub const PCB_EXTS: &[&str] = &[
     "gbr", "grb", "gbx", "ger", "pho", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", "gbp", "gko", "gm1", "g1", "g2", "g3",
@@ -60,6 +61,8 @@ pub fn import_file(path: &std::path::Path) -> Result<Imported, String> {
     let bytes = std::fs::read(path).map_err(|e| trf("Impossibile leggere il file: {}", &[&e]))?;
     let pieces = match ext.as_str() {
         "svg" => return crate::import::import_svg(&bytes).map(Imported::Shapes),
+        // xTool Creative Space projects (.xs zip, older .xcs JSON): their vector objects
+        "xs" | "xcs" => return xtool::import(&bytes).map(|(shapes, _)| Imported::Shapes(shapes)),
         "dxf" => vector::dxf(&bytes)?,
         "hpgl" | "plt" => vector::hpgl(&bytes)?,
         "gc" | "gcode" | "nc" => vector::gcode(&bytes)?,

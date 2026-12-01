@@ -667,6 +667,9 @@ impl RayEtch {
                 c.barcode = None;
                 c.tabs.clear();
                 c.start = None;
+                // each piece on its own: out of the group it was in (an imported file comes in as
+                // one group, so the pieces stayed together and a click picked them all again)
+                c.groups.clear();
                 out.push(c);
             }
         }
@@ -705,6 +708,7 @@ impl RayEtch {
                     c.barcode = None;
                     c.tabs.clear();
                     c.start = None;
+                    c.groups.clear();
                     c
                 })
                 .collect();

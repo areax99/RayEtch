@@ -37,7 +37,7 @@ pub fn import_svg(bytes: &[u8]) -> Result<Vec<Shape>, String> {
     let opt = usvg::Options::default();
     let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| trf("Impossibile leggere l'SVG: {}", &[&e]))?;
     let height = tree.size().height() as f64;
-    // one entry per SVG shape element, so the drawing can be ungrouped into its pieces
+    // one entry per SVG shape element, then one shape per piece of it
     let mut elements: Vec<(usize, Vec<Polyline>)> = Vec::new();
     let scale = unit_scale(bytes);
     walk(tree.root(), height, scale, &mut elements);
@@ -47,16 +47,21 @@ pub fn import_svg(bytes: &[u8]) -> Result<Vec<Shape>, String> {
         if paths.is_empty() {
             continue;
         }
-        let mut b = BBox::empty();
-        for p in paths.iter().flat_map(|p| p.pts.iter()) {
-            b.add(*p);
+        // one shape per piece (an outline with the holes inside it): an element carrying many
+        // pieces (xTool writes a whole sheet of parts as one path) comes in as those parts, in the
+        // file's group, so Separa (ungroup) leaves each part on its own (the person asked)
+        for piece in crate::organize::pieces(paths) {
+            let mut b = BBox::empty();
+            for p in piece.iter().flat_map(|p| p.pts.iter()) {
+                b.add(*p);
+            }
+            let c = b.center();
+            let sub = piece
+                .into_iter()
+                .map(|pl| Polyline { pts: pl.pts.into_iter().map(|p| [p[0] - c[0], p[1] - c[1]]).collect(), closed: pl.closed })
+                .collect();
+            shapes.push(Shape::new(0, Geometry::Path { subpaths: sub }, layer, c[0], c[1]));
         }
-        let c = b.center();
-        let sub = paths
-            .into_iter()
-            .map(|pl| Polyline { pts: pl.pts.into_iter().map(|p| [p[0] - c[0], p[1] - c[1]]).collect(), closed: pl.closed })
-            .collect();
-        shapes.push(Shape::new(0, Geometry::Path { subpaths: sub }, layer, c[0], c[1]));
     }
     if shapes.is_empty() {
         return Err(tr("Il file SVG non contiene forme utilizzabili.").into());

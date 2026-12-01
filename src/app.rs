@@ -902,12 +902,21 @@ impl RayEtch {
     }
 
     fn open_dialog_now(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(tr("RayEtch project"), &["rayetch", "beamforge", "json", crate::filemenu::TEMPLATE_EXT]).pick_file() {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter(tr("RayEtch project"), &["rayetch", "beamforge", "json", crate::filemenu::TEMPLATE_EXT])
+            .add_filter(tr("Progetto LightBurn"), &["lbrn2", "lbrn"])
+            .pick_file()
+        {
             self.open_path_now(p);
         }
     }
 
     pub fn open_path_now(&mut self, p: PathBuf) {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if ext == "lbrn" || ext == "lbrn2" {
+            self.open_lightburn(p);
+            return;
+        }
         match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Document>(&s).map_err(|e| e.to_string())) {
             Ok(mut d) => {
                 while d.layers.len() < LAYER_COUNT {
@@ -935,6 +944,57 @@ impl RayEtch {
             }
             Err(e) => self.status = trf("Impossibile aprire il progetto: {}", &[&e]),
         }
+    }
+
+    /// A LightBurn project (.lbrn, .lbrn2) opened as a new project without a name: its shapes where
+    /// they were, its groups, and its layers' settings (name, mode, speed, power, passes, interval,
+    /// angle). Saving asks for a RayEtch file, so the LightBurn file is never overwritten.
+    pub fn open_lightburn(&mut self, p: PathBuf) {
+        let bytes = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = trf("Impossibile aprire il progetto: {}", &[&e]);
+                return;
+            }
+        };
+        let shapes = match crate::formats::project::lightburn(&bytes) {
+            Ok(s) => s,
+            Err(e) => {
+                self.status = trf("Impossibile aprire il progetto: {}", &[&e]);
+                return;
+            }
+        };
+        self.checkpoint_now();
+        let mut d = Document::default();
+        d.device = self.doc.device.clone();
+        while d.layers.len() < LAYER_COUNT {
+            let i = d.layers.len();
+            let mut c = CutSetting::default();
+            c.name = layer_name(i);
+            d.layers.push(c);
+        }
+        for c in crate::formats::project::lightburn_cuts(&bytes) {
+            if let Some(l) = d.layers.get_mut(c.index) {
+                c.apply(l);
+            }
+        }
+        // the file's group numbers become ids of this document
+        let mut map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        for mut s in shapes {
+            s.groups = s.groups.iter().map(|g| *map.entry(*g).or_insert_with(|| d.alloc_id())).collect();
+            d.add_shape(s);
+        }
+        self.doc = d;
+        self.path = None;
+        self.dirty = true;
+        self.selection.clear();
+        self.textures.clear();
+        self.view.fit_pending = true;
+        if self.screenshot.is_none() {
+            crate::filemenu::push_recent(&p);
+            self.menu_dirty = true;
+        }
+        self.status = trf("Aperto progetto LightBurn {} ({} forme)", &[&p.display(), &self.doc.shapes.len()]);
     }
 
     pub fn save(&mut self, save_as: bool) {
@@ -1048,6 +1108,20 @@ impl RayEtch {
             Imported::Placed(shapes) => {
                 // a project's shapes keep their place; its groups get new ids here
                 self.checkpoint_now();
+                // a LightBurn project's layer settings go to the layers this document doesn't use yet
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                if ext == "lbrn" || ext == "lbrn2" {
+                    let used = self.doc.used_layers();
+                    if let Ok(bytes) = std::fs::read(&p) {
+                        for c in crate::formats::project::lightburn_cuts(&bytes) {
+                            if !used.contains(&c.index)
+                                && let Some(l) = self.doc.layers.get_mut(c.index)
+                            {
+                                c.apply(l);
+                            }
+                        }
+                    }
+                }
                 let mut map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
                 let outer = (self.prefs.group_imported && shapes.len() > 1).then(|| self.doc.alloc_id());
                 let mut ids = Vec::new();
@@ -2155,6 +2229,28 @@ impl RayEtch {
     }
 
     pub fn handle_screenshot(&mut self, ctx: &egui::Context) {
+        // RAYETCH_OPEN=ungroupall (for testing): at frame 40 the imported drawing, all selected, is
+        // ungrouped (⌘U), then one piece is selected
+        if self.screenshot.as_ref().is_some_and(|ss| ss.frames == 40) && std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("ungroupall")) {
+            self.selection = self.doc.shapes.iter().map(|s| s.id).collect();
+            self.ungroup();
+            let grouped = self.doc.shapes.iter().filter(|s| !s.groups.is_empty()).count();
+            eprintln!("ungroupall: {} shapes, {grouped} still grouped", self.doc.shapes.len());
+            if let Some(s) = self.doc.shapes.get(self.doc.shapes.len() / 2) {
+                self.selection = vec![s.id];
+            }
+        }
+        // RAYETCH_OPEN=breakall (for testing): at frame 40 the imported drawing, all selected, is
+        // broken apart; prints how many shapes there are and how many are still in a group
+        if self.screenshot.as_ref().is_some_and(|ss| ss.frames == 40) && std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("breakall")) {
+            let before = self.doc.shapes.len();
+            self.selection = self.doc.shapes.iter().map(|s| s.id).collect();
+            self.break_apart();
+            let grouped = self.doc.shapes.iter().filter(|s| !s.groups.is_empty()).count();
+            eprintln!("breakall: {before} shapes -> {} shapes, {grouped} still grouped", self.doc.shapes.len());
+            // a click on one piece then picks just that piece
+            self.selection.truncate(1);
+        }
         let Some(ss) = self.screenshot.as_mut() else { return };
         ss.frames += 1;
         ctx.request_repaint();

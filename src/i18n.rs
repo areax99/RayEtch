@@ -1765,6 +1765,13 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Sposta il laser a destra della selezione", ["Move laser to selection right", "Mover el láser a la derecha de la selección", "Laser zur rechten Seite der Auswahl bewegen", "Déplacer le laser à droite de la sélection"]),
     // zoom to selection, whole drawing without one
     ("Zoom sulla selezione (senza selezione: su tutto il disegno)", ["Zoom to selection (nothing selected: the whole drawing)", "Zoom a la selección (sin selección: todo el dibujo)", "Auf Auswahl zoomen (ohne Auswahl: die ganze Zeichnung)", "Zoom sur la sélection (sans sélection : tout le dessin)"]),
+    // xTool project import
+    ("Progetto xTool non leggibile: {}", ["xTool project can't be read: {}", "No se puede leer el proyecto xTool: {}", "xTool-Projekt nicht lesbar: {}", "Projet xTool illisible : {}"]),
+    ("Il file non sembra un progetto xTool.", ["The file doesn't look like an xTool project.", "El archivo no parece un proyecto xTool.", "Die Datei sieht nicht wie ein xTool-Projekt aus.", "Le fichier ne ressemble pas à un projet xTool."]),
+    ("Il progetto xTool non contiene forme vettoriali da importare.", ["The xTool project has no vector shapes to import.", "El proyecto xTool no contiene formas vectoriales para importar.", "Das xTool-Projekt enthält keine Vektorformen zum Importieren.", "Le projet xTool ne contient aucune forme vectorielle à importer."]),
+    // LightBurn projects
+    ("Progetto LightBurn", ["LightBurn project", "Proyecto LightBurn", "LightBurn-Projekt", "Projet LightBurn"]),
+    ("Aperto progetto LightBurn {} ({} forme)", ["Opened LightBurn project {} ({} shapes)", "Proyecto LightBurn abierto {} ({} formas)", "LightBurn-Projekt geöffnet {} ({} Formen)", "Projet LightBurn ouvert {} ({} formes)"]),
 ];
 
 #[cfg(test)]

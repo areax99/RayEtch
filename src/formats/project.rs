@@ -52,6 +52,87 @@ pub fn lightburn(bytes: &[u8]) -> Result<Vec<Shape>, String> {
     Ok(cx.shapes)
 }
 
+/// One layer's settings in a LightBurn project (<CutSetting type="Cut|Scan|Image|Offset Fill">
+/// with <index Value=…/>, <name/>, <speed/> in mm/s, <maxPower/>, <minPower/>, <numPasses/>,
+/// <interval/>, <angle/>): what RayEtch's layer takes over.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LbCut {
+    pub index: usize,
+    pub name: Option<String>,
+    pub mode: Option<crate::model::CutMode>,
+    /// mm/min
+    pub speed: Option<f64>,
+    pub max_power: Option<f64>,
+    pub min_power: Option<f64>,
+    pub passes: Option<u32>,
+    pub interval: Option<f64>,
+    pub angle: Option<f64>,
+}
+
+impl LbCut {
+    /// Write these settings into a layer, leaving the rest as it is.
+    pub fn apply(&self, c: &mut crate::model::CutSetting) {
+        if let Some(n) = self.name.as_ref().filter(|n| !n.trim().is_empty()) {
+            c.name = n.clone();
+        }
+        if let Some(m) = self.mode {
+            c.mode = m;
+        }
+        if let Some(v) = self.speed {
+            c.speed = v;
+        }
+        if let Some(v) = self.max_power {
+            c.max_power = v;
+        }
+        if let Some(v) = self.min_power {
+            c.min_power = v;
+        }
+        if let Some(v) = self.passes {
+            c.passes = v.max(1);
+        }
+        if let Some(v) = self.interval {
+            c.interval = v;
+        }
+        if let Some(v) = self.angle {
+            c.angle = v;
+        }
+    }
+}
+
+/// The layers' settings of a LightBurn project (.lbrn / .lbrn2).
+pub fn lightburn_cuts(bytes: &[u8]) -> Vec<LbCut> {
+    let text = String::from_utf8_lossy(bytes);
+    let Ok(doc) = roxmltree::Document::parse(&text) else { return Vec::new() };
+    let value = |n: &roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.attribute("Value")).map(str::to_string);
+    let num = |n: &roxmltree::Node, tag: &str| value(n, tag).and_then(|v| v.trim().parse::<f64>().ok());
+    let mut out = Vec::new();
+    for n in doc.root_element().children().filter(|c| c.has_tag_name("CutSetting")) {
+        let Some(index) = num(&n, "index") else { continue };
+        let kind = n.attribute("type").unwrap_or("Cut").to_lowercase();
+        let mode = if kind.contains("offset") {
+            crate::model::CutMode::OffsetFill
+        } else if kind.contains("scan") {
+            crate::model::CutMode::Fill
+        } else if kind.contains("image") {
+            crate::model::CutMode::Image
+        } else {
+            crate::model::CutMode::Line
+        };
+        out.push(LbCut {
+            index: index as usize,
+            name: value(&n, "name"),
+            mode: Some(mode),
+            speed: num(&n, "speed").map(|v| v * 60.0),
+            max_power: num(&n, "maxPower"),
+            min_power: num(&n, "minPower"),
+            passes: num(&n, "numPasses").map(|v| v as u32),
+            interval: num(&n, "interval"),
+            angle: num(&n, "angle"),
+        });
+    }
+    out
+}
+
 struct Lb {
     shapes: Vec<Shape>,
     verts: HashMap<String, String>,
@@ -353,6 +434,24 @@ fn close_if_back(mut pts: Vec<P>) -> Polyline {
         pts.pop();
     }
     Polyline { pts, closed }
+}
+
+#[cfg(test)]
+mod lb_cut_tests {
+    use super::*;
+
+    /// A project's two layers: a cut at 2.67 mm/s and 90%, a scan at 50 mm/s, 80%, 0.08 mm.
+    #[test]
+    fn cut_settings() {
+        let p = br#"<LightBurnProject><CutSetting type="Cut"><index Value="2"/><name Value="C02"/><maxPower Value="90"/><speed Value="2.66667"/></CutSetting>
+        <CutSetting type="Scan"><index Value="16"/><name Value="600x60"/><minPower Value="0"/><maxPower Value="80"/><speed Value="50"/><interval Value="0.08"/><numPasses Value="2"/></CutSetting></LightBurnProject>"#;
+        let c = lightburn_cuts(p);
+        assert_eq!(c.len(), 2);
+        assert_eq!((c[0].index, c[0].mode), (2, Some(crate::model::CutMode::Line)));
+        assert!((c[0].speed.unwrap() - 160.0).abs() < 0.01 && c[0].max_power == Some(90.0));
+        assert_eq!((c[1].index, c[1].mode, c[1].passes, c[1].interval), (16, Some(crate::model::CutMode::Fill), Some(2), Some(0.08)));
+        assert_eq!(c[1].name.as_deref(), Some("600x60"));
+    }
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ pub fn safe_write(p: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// The document icon (a sheet with the orange diamond, drawn by examples/make_doc_icon.rs).
+/// The document icon (a white sheet with the app icon and "RAYETCH", drawn by examples/make_doc_icon.rs).
 #[cfg(target_os = "macos")]
 const DOCUMENT_PNG: &[u8] = include_bytes!("../assets/document.png");
 
