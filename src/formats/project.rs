@@ -99,6 +99,28 @@ impl LbCut {
     }
 }
 
+/// Put a LightBurn layer setting where it belongs once the project's shapes are in `doc`: a
+/// picture setting on the layer's Image row, a cut or scan setting on its line row. A setting for
+/// content the layer doesn't hold is left out.
+pub fn apply_lightburn_cut(doc: &mut crate::model::Document, c: &LbCut) {
+    use crate::model::{CutMode, LayerArt};
+    let l = c.index;
+    if l >= doc.layers.len() {
+        return;
+    }
+    let image = c.mode == Some(CutMode::Image);
+    match (image, doc.layer_art(l)) {
+        (true, LayerArt::Mixed) => {
+            let mut cs = doc.image_layers.get(&l).cloned().unwrap_or_else(|| doc.layers[l].clone());
+            c.apply(&mut cs);
+            cs.mode = CutMode::Image;
+            doc.image_layers.insert(l, cs);
+        }
+        (true, LayerArt::Image) | (false, LayerArt::Vector | LayerArt::Mixed) => c.apply(&mut doc.layers[l]),
+        _ => {}
+    }
+}
+
 /// The layers' settings of a LightBurn project (.lbrn / .lbrn2).
 pub fn lightburn_cuts(bytes: &[u8]) -> Vec<LbCut> {
     let text = String::from_utf8_lossy(bytes);
@@ -106,7 +128,8 @@ pub fn lightburn_cuts(bytes: &[u8]) -> Vec<LbCut> {
     let value = |n: &roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.attribute("Value")).map(str::to_string);
     let num = |n: &roxmltree::Node, tag: &str| value(n, tag).and_then(|v| v.trim().parse::<f64>().ok());
     let mut out = Vec::new();
-    for n in doc.root_element().children().filter(|c| c.has_tag_name("CutSetting")) {
+    // LightBurn keeps a layer's picture settings in <CutSetting_Img type="Image">
+    for n in doc.root_element().children().filter(|c| c.has_tag_name("CutSetting") || c.has_tag_name("CutSetting_Img")) {
         let Some(index) = num(&n, "index") else { continue };
         let kind = n.attribute("type").unwrap_or("Cut").to_lowercase();
         let mode = if kind.contains("offset") {

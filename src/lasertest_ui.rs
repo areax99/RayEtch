@@ -105,7 +105,7 @@ fn interval_window(app: &mut RayEtch, ctx: &egui::Context) {
             if big(ui, tr("Anteprima"), w, 30.0) {
                 act = Some(Act::Preview);
             }
-            if big(ui, tr("Frame"), w, 30.0) {
+            if big(ui, tr("Inquadra"), w, 30.0) {
                 act = Some(Act::Frame);
             }
             if big_icon(ui, crate::icons::Ic::Play, tr("Avvio"), w, 30.0) {
@@ -273,7 +273,7 @@ fn material_window(app: &mut RayEtch, ctx: &egui::Context) {
                         if big(ui, tr("Anteprima"), 120.0, 54.0) {
                             act = Some(Act::Preview);
                         }
-                        if big(ui, tr("Frame"), 120.0, 54.0) {
+                        if big(ui, tr("Inquadra"), 120.0, 54.0) {
                             act = Some(Act::Frame);
                         }
                         ui.end_row();

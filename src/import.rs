@@ -160,12 +160,75 @@ fn walk(g: &usvg::Group, height: f64, scale: f64, out: &mut Vec<(usize, Vec<Poly
 }
 
 /// Import a bitmap as a grayscale image shape. Images are placed at 96 DPI (estimated).
+/// The resolution a picture file states (PNG pHYs, JPEG JFIF density, BMP pixels per metre),
+/// in dots per inch; None when it states none.
+pub fn file_dpi(bytes: &[u8]) -> Option<f64> {
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    // PNG: chunks after the 8-byte signature; pHYs = x, y pixels per unit, unit (1 = metre)
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        let mut i = 8;
+        while i + 8 <= bytes.len() {
+            let len = be32(&bytes[i..]) as usize;
+            let kind = &bytes[i + 4..i + 8];
+            if kind == b"pHYs" && i + 8 + 9 <= bytes.len() {
+                let d = &bytes[i + 8..];
+                let (x, unit) = (be32(d), d[8]);
+                return (unit == 1 && x > 0).then(|| x as f64 * 0.0254);
+            }
+            if kind == b"IDAT" || kind == b"IEND" {
+                return None;
+            }
+            i += 12 + len;
+        }
+        return None;
+    }
+    // JPEG: APP0 "JFIF" with density units (1 = per inch, 2 = per cm) and X density
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        let mut i = 2;
+        while i + 4 <= bytes.len() && bytes[i] == 0xFF {
+            let marker = bytes[i + 1];
+            let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+            if marker == 0xE0 && i + 4 + 12 <= bytes.len() && &bytes[i + 4..i + 9] == b"JFIF\0" {
+                let d = &bytes[i + 4..];
+                let units = d[7];
+                let x = u16::from_be_bytes([d[8], d[9]]) as f64;
+                return match units {
+                    1 if x > 1.0 => Some(x),
+                    2 if x > 1.0 => Some(x * 2.54),
+                    _ => None,
+                };
+            }
+            if marker == 0xDA {
+                return None;
+            }
+            i += 2 + len;
+        }
+        return None;
+    }
+    // BMP: horizontal pixels per metre in the info header
+    if bytes.starts_with(b"BM") && bytes.len() >= 42 {
+        let x = i32::from_le_bytes([bytes[38], bytes[39], bytes[40], bytes[41]]);
+        return (x > 0).then(|| x as f64 * 0.0254);
+    }
+    None
+}
+
+/// A picture comes in at the resolution its file states (as the original: a 300 dpi picture of
+/// 1535 px is 130 mm wide, reference picture 45), else at IMAGE_DPI. Its pixels are kept up to
+/// MAX_IMAGE_SIDE on the longest side (the GPU's texture limit on older machines).
+/// A picture file that states no resolution (estimated; the mechanics sheet's "image import
+/// resolution").
+pub const IMAGE_DPI: f64 = 96.0;
+/// Longest side a picture's pixels are kept at.
+pub const MAX_IMAGE_SIDE: u32 = 4096;
+
 pub fn import_image(path: &std::path::Path) -> Result<Shape, String> {
     let img = image::open(path).map_err(|e| trf("Impossibile aprire l'immagine: {}", &[&e]))?;
+    let dpi = std::fs::read(path).ok().and_then(|b| file_dpi(&b)).filter(|d| (10.0..=10000.0).contains(d)).unwrap_or(IMAGE_DPI);
     let rgba = img.to_rgba8();
     let (mut w, mut h) = rgba.dimensions();
     let mut rgba = rgba;
-    let max_side = 1600;
+    let max_side = MAX_IMAGE_SIDE;
     if w.max(h) > max_side {
         let k = max_side as f64 / w.max(h) as f64;
         let nw = ((w as f64 * k).round() as u32).max(1);
@@ -181,7 +244,7 @@ pub fn import_image(path: &std::path::Path) -> Result<Shape, String> {
         gray.push((l * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0) as u8);
     }
     let (ow, _) = img.to_rgba8().dimensions();
-    let mm_per_px = 25.4 / 96.0 * (ow as f64 / w as f64);
+    let mm_per_px = 25.4 / dpi * (ow as f64 / w as f64);
     let wmm = w as f64 * mm_per_px;
     let hmm = h as f64 * mm_per_px;
     Ok(Shape::new(0, Geometry::Image { w: wmm, h: hmm, px_w: w, px_h: h, gray }, 0, wmm / 2.0 + 10.0, hmm / 2.0 + 10.0))
@@ -190,6 +253,29 @@ pub fn import_image(path: &std::path::Path) -> Result<Shape, String> {
 #[cfg(test)]
 mod tests {
     use crate::model::Geometry;
+
+    /// The resolution a PNG, a JPEG and a BMP state.
+    #[test]
+    fn file_resolution_is_read() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+        png.extend([0, 0, 0, 13]);
+        png.extend(b"IHDR");
+        png.extend([0u8; 13 + 4]);
+        png.extend([0, 0, 0, 9]);
+        png.extend(b"pHYs");
+        png.extend(11811u32.to_be_bytes());
+        png.extend(11811u32.to_be_bytes());
+        png.push(1);
+        assert!((super::file_dpi(&png).unwrap() - 300.0).abs() < 0.1);
+        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 1, 1, 1, 1, 44, 1, 44, 0, 0];
+        assert_eq!(super::file_dpi(&jpg), Some(300.0));
+        let mut bmp = vec![0u8; 54];
+        bmp[0] = b'B';
+        bmp[1] = b'M';
+        bmp[38..42].copy_from_slice(&3780i32.to_le_bytes());
+        assert!((super::file_dpi(&bmp).unwrap() - 96.0).abs() < 0.1);
+        assert_eq!(super::file_dpi(b"GIF89a"), None);
+    }
 
     fn svg(body: &str) -> String {
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\">{body}</svg>")

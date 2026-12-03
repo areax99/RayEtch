@@ -709,8 +709,8 @@ fn fill_sets(shapes: &[&Shape], grouping: crate::model::FillGrouping) -> Vec<Vec
 }
 
 /// Grey value 0..1 of one image at a world point, if the point lands on a pixel.
-fn sample_image(shape: &Shape, x: f64, y: f64) -> Option<f64> {
-    let Geometry::Image { w, h, px_w, px_h, gray } = &shape.geom else { return None };
+fn sample_image(shape: &Shape, gray: &[u8], x: f64, y: f64) -> Option<f64> {
+    let Geometry::Image { w, h, px_w, px_h, .. } = &shape.geom else { return None };
     if *w <= 0.0 || *h <= 0.0 || *px_w == 0 || *px_h == 0 {
         return None;
     }
@@ -726,7 +726,7 @@ fn sample_image(shape: &Shape, x: f64, y: f64) -> Option<f64> {
 
 /// Raster one or more image shapes on shared scan lines.
 /// "Fill all at once" passes every picture; "one by one" passes each on its own.
-fn image_lines(shapes: &[&Shape], cs: &CutSetting, pass: u32, passes: u32, moves: &mut Vec<Move>, layer: usize, pos: &mut P2) {
+fn image_lines(doc: &Document, shapes: &[&Shape], cs: &CutSetting, pass: u32, passes: u32, moves: &mut Vec<Move>, layer: usize, pos: &mut P2) {
     let shapes: Vec<&Shape> = shapes.iter().copied().filter(|s| matches!(s.geom, Geometry::Image { .. })).collect();
     if shapes.is_empty() {
         return;
@@ -743,11 +743,21 @@ fn image_lines(shapes: &[&Shape], cs: &CutSetting, pass: u32, passes: u32, moves
     let rows = ((b.h() / interval).ceil() as usize).max(1);
     // levels 0..1 (1 = burn fully); -1 is off the pictures
     let mut grid = vec![-1.0f64; cols * rows];
+    // masked pictures: their masks' page outlines
+    let masks: Vec<Option<Vec<Polyline>>> = shapes.iter().map(|s| doc.image_mask(s.id)).collect();
+    // each picture's pixels with its own adjustments (Proprietà forma / Regola immagine)
+    let grays: Vec<std::borrow::Cow<[u8]>> = shapes.iter().map(|s| s.shown_gray()).collect();
+    // "Scala di potenza" of the picture under each point
+    let mut scale = vec![1.0f64; cols * rows];
     for r in 0..rows {
         let y = b.max[1] - (r as f64 + 0.5) * interval;
+        // a masked picture: only the x ranges inside its mask on this line
+        let spans: Vec<Option<Vec<(f64, f64)>>> = masks.iter().map(|m| m.as_ref().map(|r| crate::model::mask_spans(r, y))).collect();
         for c in 0..cols {
             let x = b.min[0] + (c as f64 + 0.5) * interval;
-            if let Some(g) = shapes.iter().find_map(|s| sample_image(s, x, y)) {
+            let visible = |i: usize| spans[i].as_ref().is_none_or(|sp| sp.iter().any(|(a, b)| x >= *a && x <= *b));
+            if let Some((i, g)) = shapes.iter().enumerate().find_map(|(i, s)| if visible(i) { sample_image(s, &grays[i], x, y).map(|g| (i, g)) } else { None }) {
+                scale[r * cols + c] = (shapes[i].power_scale / 100.0).clamp(0.0, 1.0);
                 let mut level = 1.0 - g;
                 if cs.negative {
                     level = 1.0 - level;
@@ -789,6 +799,7 @@ fn image_lines(shapes: &[&Shape], cs: &CutSetting, pass: u32, passes: u32, moves
                 } else {
                     cs.max_power
                 };
+                p *= scale[r * cols + c];
                 if ramp > 0.0 && p > 0.0 {
                     let x = b.min[0] + (c as f64 + 0.5) * interval;
                     let dx = (x - b.min[0]).min(b.max[0] - x).max(0.0);
@@ -1010,7 +1021,9 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
         .iter()
         .filter(|s| !opts.selected_only || selection.contains(&s.id))
         .filter(|s| !is_tool_layer(s.layer))
-        .filter(|s| doc.layers[s.layer].output)
+        .filter(|s| doc.cut_of(s).output)
+        // a picture's mask is not cut
+        .filter(|s| !doc.is_live_mask(s))
         // "Ignora le forme fuori limite se possibile": a shape wholly outside the work area is left out
         .filter(|s| !crate::prefs::with(|p| p.ignore_out_of_bounds) || overlaps_work_area(doc, s))
         .collect();
@@ -1038,94 +1051,107 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
         _ => origin_box.anchor(opts.job_origin),
     };
     job.start = pos;
-    for layer in doc.used_layers() {
+    // a layer with pictures and vectors is two rows: its pictures, then its lines
+    for row in doc.cut_rows() {
+        let layer = crate::model::row_layer(row);
         if is_tool_layer(layer) {
             continue;
         }
-        let cs = &doc.layers[layer];
+        let cs = doc.row_cut(row);
         if !cs.output {
             continue;
         }
-        let layer_shapes: Vec<&Shape> = shapes.iter().copied().filter(|s| s.layer == layer).collect();
-        if layer_shapes.is_empty() {
+        let row_shapes: Vec<&Shape> = shapes.iter().copied().filter(|s| doc.row_of(s) == row).collect();
+        if row_shapes.is_empty() {
             continue;
         }
         let passes = cs.passes.max(1);
         // A picture is engraved as an image. A vector layer cannot be sent as one.
-        let mode = doc.layer_art(layer).clamp(cs.mode);
-        for pass in 0..passes {
-            job.sections.push((layer, pass + 1, passes, job.moves.len()));
-            match mode {
-                CutMode::Line => {
-                    // "Tolleranza curva (mm)" (Impostazioni > Importa/Esporta): points that bend the
-                    // line by less than this are dropped. A start point set with the start-point tool
-                    // (or a reversed direction) is kept: such a path is marked fixed
-                    let tol = crate::prefs::with(|q| q.curve_tolerance);
-                    let mut fixed: Vec<bool> = Vec::new();
-                    let mut paths: Vec<Polyline> = Vec::new();
-                    for s in layer_shapes.iter().filter(|s| !matches!(s.geom, Geometry::Image { .. })) {
-                        for (i, p) in s.world_paths().into_iter().enumerate() {
-                            if p.pts.len() < 2 {
-                                continue;
-                            }
-                            let p = simplify(p, tol);
-                            let frac = s.start.filter(|st| st.0 == i).map(|st| st.1);
-                            if frac.is_some() || s.reversed {
-                                paths.push(crate::shapetools::apply_start(&p, frac, s.reversed));
-                                fixed.push(true);
-                            } else {
-                                paths.push(p);
-                                fixed.push(false);
+        let mode = doc.row_art(row).clamp(cs.mode);
+        // "Priorità ordine taglio": groups of equal priority, lowest first
+        for layer_shapes in priority_groups(&row_shapes) {
+            for pass in 0..passes {
+                job.sections.push((layer, pass + 1, passes, job.moves.len()));
+                match mode {
+                    CutMode::Line => {
+                        // "Tolleranza curva (mm)" (Impostazioni > Importa/Esporta): points that bend the
+                        // line by less than this are dropped. A start point set with the start-point tool
+                        // (or a reversed direction) is kept: such a path is marked fixed
+                        let tol = crate::prefs::with(|q| q.curve_tolerance);
+                        let mut fixed: Vec<bool> = Vec::new();
+                        let mut paths: Vec<Polyline> = Vec::new();
+                        for s in layer_shapes.iter().filter(|s| !matches!(s.geom, Geometry::Image { .. })) {
+                            for (i, p) in s.world_paths().into_iter().enumerate() {
+                                if p.pts.len() < 2 {
+                                    continue;
+                                }
+                                let p = simplify(p, tol);
+                                let frac = s.start.filter(|st| st.0 == i).map(|st| st.1);
+                                if frac.is_some() || s.reversed {
+                                    paths.push(crate::shapetools::apply_start(&p, frac, s.reversed));
+                                    fixed.push(true);
+                                } else {
+                                    paths.push(p);
+                                    fixed.push(false);
+                                }
                             }
                         }
+                        let rings: Vec<Polyline> = paths.iter().filter(|p| p.closed).cloned().collect();
+                        let manual: Vec<P2> = if cs.tabs_enabled && cs.manual_tabs {
+                            layer_shapes.iter().flat_map(|s| s.tab_points()).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        for pl in order_paths_fixed(paths, &fixed, pos, opts.optimize) {
+                            line_path(&pl, &rings, cs, layer, &manual, &mut job.moves);
+                            pos = job.moves.last().unwrap().to;
+                        }
                     }
-                    let rings: Vec<Polyline> = paths.iter().filter(|p| p.closed).cloned().collect();
-                    let manual: Vec<P2> = if cs.tabs_enabled && cs.manual_tabs {
-                        layer_shapes.iter().flat_map(|s| s.tab_points()).collect()
-                    } else {
-                        Vec::new()
-                    };
-                    for pl in order_paths_fixed(paths, &fixed, pos, opts.optimize) {
-                        line_path(&pl, &rings, cs, layer, &manual, &mut job.moves);
-                        pos = job.moves.last().unwrap().to;
-                    }
-                }
-                CutMode::Fill => {
-                    // flood fill works region by region, so grouping doesn't apply (the editor
-                    // disables it, CutSettingEdit::on_cbFloodFill_stateChanged 0x100b86bf4)
-                    let grouping = if cs.flood_fill { crate::model::FillGrouping::MergeAll } else { cs.fill_grouping };
-                    for rings in fill_sets(&layer_shapes, grouping) {
-                        let from = job.moves.len();
-                        fill_lines(&rings, cs, cs.angle, &mut job.moves, layer, &mut pos);
-                        scan_shift(&mut job.moves[from..], cs.angle, doc.device.scan_shift(cs.speed));
-                        if cs.crosshatch {
+                    CutMode::Fill => {
+                        // flood fill works region by region, so grouping doesn't apply (the editor
+                        // disables it, CutSettingEdit::on_cbFloodFill_stateChanged 0x100b86bf4)
+                        let grouping = if cs.flood_fill { crate::model::FillGrouping::MergeAll } else { cs.fill_grouping };
+                        for rings in fill_sets(&layer_shapes, grouping) {
                             let from = job.moves.len();
-                            fill_lines(&rings, cs, cs.angle + 90.0, &mut job.moves, layer, &mut pos);
-                            scan_shift(&mut job.moves[from..], cs.angle + 90.0, doc.device.scan_shift(cs.speed));
+                            fill_lines(&rings, cs, cs.angle, &mut job.moves, layer, &mut pos);
+                            scan_shift(&mut job.moves[from..], cs.angle, doc.device.scan_shift(cs.speed));
+                            if cs.crosshatch {
+                                let from = job.moves.len();
+                                fill_lines(&rings, cs, cs.angle + 90.0, &mut job.moves, layer, &mut pos);
+                                scan_shift(&mut job.moves[from..], cs.angle + 90.0, doc.device.scan_shift(cs.speed));
+                            }
                         }
                     }
-                }
-                CutMode::OffsetFill => {
-                    let rings: Vec<Polyline> = fill_sets(&layer_shapes, crate::model::FillGrouping::MergeAll).into_iter().flatten().collect();
-                    offset_fill(&rings, cs, &mut job.moves, layer, &mut pos);
-                }
-                CutMode::Image => {
-                    let (images, vectors): (Vec<&Shape>, Vec<&Shape>) = layer_shapes.iter().copied().partition(|s| matches!(s.geom, Geometry::Image { .. }));
-                    let from = job.moves.len();
-                    for rings in fill_sets(&vectors, cs.fill_grouping) {
-                        fill_lines(&rings, cs, cs.angle, &mut job.moves, layer, &mut pos);
+                    CutMode::OffsetFill => {
+                        let rings: Vec<Polyline> = fill_sets(&layer_shapes, crate::model::FillGrouping::MergeAll).into_iter().flatten().collect();
+                        offset_fill(&rings, cs, &mut job.moves, layer, &mut pos);
                     }
-                    scan_shift(&mut job.moves[from..], cs.angle, doc.device.scan_shift(cs.speed));
-                    let from = job.moves.len();
-                    for group in shape_groups(&images, cs.fill_grouping) {
-                        image_lines(&group, cs, pass, passes, &mut job.moves, layer, &mut pos);
+                    CutMode::Image => {
+                        let (images, vectors): (Vec<&Shape>, Vec<&Shape>) = layer_shapes.iter().copied().partition(|s| matches!(s.geom, Geometry::Image { .. }));
+                        let from = job.moves.len();
+                        for rings in fill_sets(&vectors, cs.fill_grouping) {
+                            fill_lines(&rings, cs, cs.angle, &mut job.moves, layer, &mut pos);
+                        }
+                        scan_shift(&mut job.moves[from..], cs.angle, doc.device.scan_shift(cs.speed));
+                        let from = job.moves.len();
+                        for group in shape_groups(&images, cs.fill_grouping) {
+                            image_lines(doc, &group, cs, pass, passes, &mut job.moves, layer, &mut pos);
+                        }
+                        scan_shift(&mut job.moves[from..], 0.0, doc.device.scan_shift(cs.speed));
                     }
-                    scan_shift(&mut job.moves[from..], 0.0, doc.device.scan_shift(cs.speed));
                 }
             }
         }
     }
     job
+}
+
+/// A row's shapes in groups of equal "Priorità ordine taglio", lowest first.
+fn priority_groups<'a>(shapes: &[&'a Shape]) -> Vec<Vec<&'a Shape>> {
+    let mut keys: Vec<i32> = shapes.iter().map(|s| s.priority).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter().map(|k| shapes.iter().copied().filter(|s| s.priority == k).collect()).collect()
 }
 
 fn sub(a: P2, b: P2) -> P2 {
@@ -1973,6 +1999,99 @@ mod tests {
         doc.add_shape(Shape::new(0, Geometry::Image { w, h: 1.0, px_w: px, px_h: 1, gray }, 0, w / 2.0, 0.5));
         let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
         plan(&doc, &[], &opts)
+    }
+
+    /// "Priorità ordine taglio": with optimisation on, the shape with the lower priority is
+    /// still cut first, even when the other one is nearer the start.
+    #[test]
+    fn cut_order_priority_comes_first() {
+        let mut doc = Document::default();
+        let ring = || Polyline { pts: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]], closed: true };
+        let near = doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![ring()] }, 0, 5.0, 5.0));
+        let far = doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![ring()] }, 0, 200.0, 200.0));
+        doc.find_mut(near).unwrap().priority = 2;
+        doc.find_mut(far).unwrap().priority = 1;
+        let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: true, selection_origin: false };
+        let job = plan(&doc, &[], &opts);
+        let first = job.moves.iter().find(|m| m.kind == MoveKind::Cut).unwrap();
+        assert!(first.to[0] > 100.0, "first cut at {:?}", first.to);
+    }
+
+    /// A picture's own settings change what is engraved, its pixels stay: brightness +100 turns
+    /// black white (nothing burned), and Scala di potenza 50 % halves the power.
+    #[test]
+    fn picture_settings_change_the_engraving() {
+        let job_with = |tweak: &dyn Fn(&mut Shape)| {
+            let mut doc = Document::default();
+            doc.layers[0].mode = CutMode::Image;
+            doc.layers[0].interval = 1.0;
+            doc.layers[0].overscan = false;
+            doc.layers[0].image_mode = ImageMode::Threshold;
+            doc.layers[0].bidir = false;
+            doc.layers[0].max_power = 80.0;
+            let id = doc.add_shape(Shape::new(0, Geometry::Image { w: 4.0, h: 1.0, px_w: 4, px_h: 1, gray: vec![0; 4] }, 0, 2.0, 0.5));
+            tweak(doc.find_mut(id).unwrap());
+            let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
+            plan(&doc, &[], &opts)
+        };
+        let plain = job_with(&|_| {});
+        assert!((cut_len(&plain, MoveKind::Cut) - 4.0).abs() < 1e-6);
+        let bright = job_with(&|s| s.adjust.brightness = 100.0);
+        assert!(cut_len(&bright, MoveKind::Cut) < 1e-6);
+        let half = job_with(&|s| s.power_scale = 50.0);
+        let p = half.moves.iter().find(|m| m.kind == MoveKind::Cut).unwrap().power;
+        assert!((p - 40.0).abs() < 1e-6, "power {p}");
+    }
+
+    /// A picture and a rectangle on the same layer are two rows: the picture keeps its Image
+    /// settings, the rectangle gets a Line row of the same colour and is cut as a line.
+    #[test]
+    fn picture_and_shape_on_one_layer_are_two_rows() {
+        use crate::model::IMAGE_ROW;
+        let mut doc = Document::default();
+        doc.layers[0].mode = CutMode::Image;
+        doc.layers[0].max_power = 37.0;
+        doc.add_shape(Shape::new(0, Geometry::Image { w: 4.0, h: 4.0, px_w: 4, px_h: 4, gray: vec![255; 16] }, 0, 2.0, 2.0));
+        let ring = Polyline { pts: vec![[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]], closed: true };
+        doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![ring] }, 0, 20.0, 20.0));
+        doc.lock_cut_mode(0);
+        assert_eq!(doc.cut_rows(), vec![IMAGE_ROW, 0]);
+        assert_eq!(doc.row_cut(IMAGE_ROW).mode, CutMode::Image);
+        assert_eq!(doc.row_cut(IMAGE_ROW).max_power, 37.0);
+        assert_eq!(doc.row_cut(0).mode, CutMode::Line);
+        let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
+        let job = plan(&doc, &[], &opts);
+        // the white picture burns nothing; the rectangle is cut along its 40 mm outline
+        assert!((cut_len(&job, MoveKind::Cut) - 40.0).abs() < 1e-6);
+    }
+
+    /// A masked picture burns only inside its mask, also with Negativo (outside is empty, not white).
+    #[test]
+    fn masked_picture_burns_only_inside_the_mask() {
+        let burned = |negative: bool| {
+            let mut doc = Document::default();
+            doc.layers[0].mode = CutMode::Image;
+            doc.layers[0].interval = 1.0;
+            doc.layers[0].overscan = false;
+            doc.layers[0].image_mode = ImageMode::Threshold;
+            doc.layers[0].bidir = false;
+            doc.layers[0].negative = negative;
+            let gray = vec![if negative { 255 } else { 0 }; 8];
+            let id = doc.add_shape(Shape::new(0, Geometry::Image { w: 8.0, h: 1.0, px_w: 8, px_h: 1, gray }, 0, 4.0, 0.5));
+            // the mask: a rectangle shape over the left 3 mm, on a cutting layer (it must not be cut)
+            doc.layers[1].mode = CutMode::Line;
+            let ring = Polyline { pts: vec![[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]], closed: true };
+            let m = doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![ring] }, 1, 1.5, 0.5));
+            doc.find_mut(m).unwrap().mask_of = Some(id);
+            let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
+            let job = plan(&doc, &[], &opts);
+            (cut_len(&job, MoveKind::Cut), job.moves.iter().filter(|m| m.kind == MoveKind::Cut).map(|m| m.to[0]).fold(0.0f64, f64::max))
+        };
+        for negative in [false, true] {
+            let (len, right) = burned(negative);
+            assert!((len - 3.0).abs() < 1e-6, "burned {len} mm");
+            assert!(right <= 3.0 + 1e-6);
+        }
     }
 
     #[test]

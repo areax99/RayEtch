@@ -156,24 +156,26 @@ fn fmt_num(v: f64) -> String {
 
 /// The layer the buttons act on: the row picked in Tagli / Livelli, else the current layer.
 fn target_layer(app: &RayEtch) -> usize {
-    app.selected_row.unwrap_or(app.current_layer).min(app.doc.layers.len().saturating_sub(1))
+    let row = app.selected_row.unwrap_or(app.current_layer);
+    if crate::model::row_layer(row) < app.doc.layers.len() { row } else { 0 }
 }
 
 /// Copy an entry's settings onto a layer, keeping the layer's name; `link` ties it to the entry.
 fn push_to_layer(app: &mut RayEtch, entry: &LibEntry, key: &str, link: bool) {
     let l = target_layer(app);
     app.checkpoint_now();
-    let name = app.doc.layers[l].name.clone();
+    let name = app.doc.row_cut(l).name.clone();
     let mut cs = entry.cs.clone();
     cs.name = name;
     cs.lib_link = if link { Some(key.to_string()) } else { None };
     // a picture keeps its Image mode, a vector layer can't take it (the person's rule)
-    cs.mode = app.doc.layer_art(l).clamp(cs.mode);
-    app.doc.layers[l] = cs;
+    cs.mode = app.doc.row_art(l).clamp(cs.mode);
+    *app.doc.row_cut_mut(l) = cs;
+    let name = crate::model::layer_name(crate::model::row_layer(l));
     app.status = if link {
-        trf("Livello {} collegato a «{} — {}»", &[&crate::model::layer_name(l), &entry.material, &entry.desc])
+        trf("Livello {} collegato a «{} — {}»", &[&name, &entry.material, &entry.desc])
     } else {
-        trf("Impostazioni «{} — {}» assegnate al livello {}", &[&entry.material, &entry.desc, &crate::model::layer_name(l)])
+        trf("Impostazioni «{} — {}» assegnate al livello {}", &[&entry.material, &entry.desc, &name])
     };
 }
 
@@ -182,8 +184,14 @@ fn refresh_linked(app: &mut RayEtch, old_key: &str, new_key: &str, cs: &CutSetti
     for l in 0..app.doc.layers.len() {
         if app.doc.layers[l].lib_link.as_deref() == Some(old_key) {
             let name = app.doc.layers[l].name.clone();
-            let mode = app.doc.layer_art(l).clamp(cs.mode);
+            let mode = app.doc.row_art(l).clamp(cs.mode);
             app.doc.layers[l] = CutSetting { name, mode, lib_link: Some(new_key.to_string()), ..cs.clone() };
+        }
+    }
+    // pictures' own settings on layers that also hold vectors
+    for (_, img) in app.doc.image_layers.iter_mut() {
+        if img.lib_link.as_deref() == Some(old_key) {
+            *img = CutSetting { name: img.name.clone(), mode: CutMode::Image, lib_link: Some(new_key.to_string()), ..cs.clone() };
         }
     }
 }
@@ -274,7 +282,7 @@ pub fn library_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
     let mut double_clicked: Option<usize> = None;
     let has_lib = app.material_lib.current.is_some();
     // a layer picked in Tagli / Livelli: a row of the list (layers that hold shapes)
-    let layer_picked = app.selected_row.is_some_and(|r| app.doc.used_layers().contains(&r));
+    let layer_picked = app.selected_row.is_some_and(|r| app.doc.cut_rows().contains(&r));
     let sel = app.material_lib.selected.filter(|&i| app.material_lib.lib().is_some_and(|l| i < l.entries.len()));
     app.material_lib.selected = sel;
     ui.columns(2, |c| {
@@ -445,8 +453,8 @@ pub fn library_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
                 }
             });
             let l = target_layer(app);
-            ui.label(egui::RichText::new(trf("Livello selezionato: {}", &[&crate::model::layer_name(l)])).color(crate::theme::p().text_dim));
-            if let Some(key) = &app.doc.layers[l].lib_link {
+            ui.label(egui::RichText::new(trf("Livello selezionato: {}", &[&crate::model::layer_name(crate::model::row_layer(l))])).color(crate::theme::p().text_dim));
+            if let Some(key) = &app.doc.row_cut(l).lib_link {
                 let parts: Vec<&str> = key.split('|').collect();
                 if parts.len() == 4 {
                     ui.label(egui::RichText::new(trf("Collegato a: {} > {} > {}", &[&parts[1], &if parts[2].is_empty() { tr("(nessuno spessore)").to_string() } else { format!("{} mm", parts[2]) }, &parts[3]])).color(crate::theme::ACCENT));
@@ -489,7 +497,7 @@ pub fn library_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
 
 fn finish_form(app: &mut RayEtch, f: EntryForm) {
     let thickness = if f.no_thickness { None } else { Some(f.thickness) };
-    let layer_cs = app.doc.layers[target_layer(app)].clone();
+    let layer_cs = app.doc.row_cut(target_layer(app)).clone();
     let Some(ci) = app.material_lib.current else { return };
     let (old_key, new_key, cs) = {
         let lib = &mut app.material_lib.libs[ci];
@@ -529,7 +537,7 @@ fn run_action(app: &mut RayEtch, a: &str) {
         "unlink" => {
             let l = target_layer(app);
             app.checkpoint_now();
-            app.doc.layers[l].lib_link = None;
+            app.doc.row_cut_mut(l).lib_link = None;
         }
         "create" => {
             // no library open yet: one is made in the settings folder, so the first entry
@@ -547,7 +555,7 @@ fn run_action(app: &mut RayEtch, a: &str) {
         }
         "update" => {
             let l = target_layer(app);
-            let cs = app.doc.layers[l].clone();
+            let cs = app.doc.row_cut(l).clone();
             let st = &mut app.material_lib;
             let Some((ci, i)) = st.current.zip(sel) else { return };
             let lib = &mut st.libs[ci];

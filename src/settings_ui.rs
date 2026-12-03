@@ -193,7 +193,7 @@ fn screen_tab(ui: &mut egui::Ui, p: &mut Prefs, lang: &mut Option<Option<crate::
         let sizes = ["Normale", "Grande", "Più grande", "Molto grande", "Enorme"];
         let icon_sizes = ["Piccola", "Normale", "Grande", "Più grande", "Enorme"];
         let quality = ["Bassa", "Media", "Normale", "Alta", "Massima"];
-        let fonts = ["Default", "Grande", "Più grande", "Molto grande", "Enorme"];
+        let fonts = ["Predefinito", "Grande", "Più grande", "Molto grande", "Enorme"];
         // two sliders a row, each with its level after it, as on the original
         ui.spacing_mut().slider_width = 110.0;
         egui::Grid::new("pref_sliders").num_columns(6).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
@@ -312,7 +312,7 @@ fn camera_tab(ui: &mut egui::Ui, p: &mut Prefs) {
     ui.add_space(6.0);
     ui.columns(2, |c| {
         group(&mut c[0], tr("Sistema di acquisizione della fotocamera"), |ui| {
-            ui.radio_value(&mut p.camera_recommended, false, tr("Fallback"));
+            ui.radio_value(&mut p.camera_recommended, false, tr("Alternativa"));
             ui.radio_value(&mut p.camera_recommended, true, tr("Consigliato"));
         });
         group(&mut c[1], tr("Sovrapposizione telecamera"), |ui| {

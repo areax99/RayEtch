@@ -88,7 +88,7 @@ fn mode_combo(ui: &mut egui::Ui, id: &str, cs: &mut CutSetting, art: LayerArt, w
     changed
 }
 
-fn image_mode_it(m: ImageMode) -> &'static str {
+pub(crate) fn image_mode_it(m: ImageMode) -> &'static str {
     match m {
         ImageMode::Threshold => tr("Soglia"),
         ImageMode::Ordered => tr("Ordinato"),
@@ -606,7 +606,7 @@ pub fn window_resize_edges(ctx: &egui::Context) {
 // ---------------------------------------------------------------- main toolbar
 
 #[derive(Clone, Copy)]
-enum TbIcon {
+pub(crate) enum TbIcon {
     New,
     Open,
     Save,
@@ -641,8 +641,14 @@ fn tb(ui: &mut egui::Ui, icon: TbIcon, tip: &str) -> bool {
     if resp.hovered() {
         p.rect_filled(rect, 4.0, crate::theme::p().btn_hover);
     }
-    let c = rect.center();
     let fg = if resp.is_pointer_button_down_on() { crate::theme::p().text_dim } else { crate::theme::p().ink };
+    paint_tb(p, rect.center(), k, icon, fg);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Draw a toolbar icon centred on `c`, `k` times its toolbar size (the toolbar, and the canvas's
+/// right-click menu).
+pub(crate) fn paint_tb(p: &egui::Painter, c: Pos2, k: f32, icon: TbIcon, fg: Color32) {
     let st = Stroke::new(TB_ICON_STROKE * k, fg);
     let q = |x: f32, y: f32| pos2(c.x + x * k, c.y + y * k);
     let path = |pts: &[[f32; 2]], closed: bool| {
@@ -779,7 +785,6 @@ fn tb(ui: &mut egui::Ui, icon: TbIcon, tip: &str) -> bool {
             seg([9.0, 0.0], [5.5, 0.0]);
         }
     }
-    resp.on_hover_text(tip).clicked()
 }
 
 /// Room left for the macOS close/minimise/zoom buttons at the toolbar's left end (estimated).
@@ -947,8 +952,13 @@ fn nb_label(ui: &mut egui::Ui, text: &str) {
     ui.add_sized(vec2(0.0, NB_ROW), egui::Label::new(egui::RichText::new(text).color(crate::theme::p().text_dim)));
 }
 
+/// A number box of the bar in a place of fixed size: whatever its value ("0,000 mm",
+/// "1234,567 mm"), the box never takes more room, so moving or resizing a shape doesn't shake
+/// the bar (the person saw it tremble while PosX / PosY changed).
 fn nb_field(ui: &mut egui::Ui, w: f32, dv: egui::DragValue<'_>) -> egui::Response {
-    ui.add_sized(vec2(w * NB_FIELD_SCALE, NB_ROW), dv)
+    let (rect, _) = ui.allocate_exact_size(vec2(w * NB_FIELD_SCALE, NB_ROW), Sense::hover());
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    child.add(dv)
 }
 
 /// The bar's fields are this much narrower than they used to be, and its gaps smaller, so the
@@ -1009,10 +1019,10 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = NB_SPACING;
                     nb_grid("pos").show(ui, |ui| {
                         nb_label(ui, "PosX");
-                        let rx = nb_field(ui, 92.0, crate::i18n::dv(&mut x).speed(0.1).max_decimals(3).suffix(" mm"));
+                        let rx = nb_field(ui, 100.0, crate::i18n::dv(&mut x).speed(0.1).fixed_decimals(3).suffix(" mm"));
                         ui.end_row();
                         nb_label(ui, "PosY");
-                        let ry = nb_field(ui, 92.0, crate::i18n::dv(&mut y).speed(0.1).max_decimals(3).suffix(" mm"));
+                        let ry = nb_field(ui, 100.0, crate::i18n::dv(&mut y).speed(0.1).fixed_decimals(3).suffix(" mm"));
                         ui.end_row();
                         if rx.changed() || ry.changed() {
                             let (dx, dy) = (x - a[0], y - a[1]);
@@ -1029,10 +1039,10 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     }
                     nb_grid("size").show(ui, |ui| {
                         nb_label(ui, tr("Larghezza"));
-                        let rw = nb_field(ui, 92.0, crate::i18n::dv(&mut w).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        let rw = nb_field(ui, 100.0, crate::i18n::dv(&mut w).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm"));
                         ui.end_row();
                         nb_label(ui, tr("Altezza"));
-                        let rh = nb_field(ui, 92.0, crate::i18n::dv(&mut h).speed(0.1).max_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        let rh = nb_field(ui, 100.0, crate::i18n::dv(&mut h).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm"));
                         ui.end_row();
                         if (rw.changed() || rh.changed()) && has && w > 0.001 && h > 0.001 {
                             let mut fx = if b.w() < 1e-9 { 1.0 } else { w / b.w() };
@@ -2233,16 +2243,17 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
     theme::dock_header(ui, tr("Tagli / Livelli"));
     let frame_nr = ui.ctx().cumulative_frame_nr();
     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-        let used = app.doc.used_layers();
-        for &l in &used {
+        for l in app.doc.used_layers() {
             app.doc.lock_cut_mode(l);
         }
+        // a layer with pictures and vectors gives two rows of the same colour (Image, then lines)
+        let used = app.doc.cut_rows();
         // the person's request: when the canvas selection changes, select the row of the last selected
         // object's layer (the original only keeps the previous row: UpdateCutList 0x100c993a8)
         if app.selection != app.row_follows {
             app.row_follows = app.selection.clone();
-            if let Some(layer) = app.selection.last().and_then(|id| app.doc.shapes.iter().find(|s| s.id == *id)).map(|s| s.layer) {
-                app.selected_row = Some(layer);
+            if let Some(row) = app.selection.last().and_then(|id| app.doc.shapes.iter().find(|s| s.id == *id)).map(|s| app.doc.row_of(s)) {
+                app.selected_row = Some(row);
             }
         }
         if app.selected_row.is_none_or(|r| !used.contains(&r)) {
@@ -2273,8 +2284,9 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
                             ui.label(egui::RichText::new(h).color(crate::theme::p().text_dim).strong());
                         }
                         ui.end_row();
-                        for &l in &used {
-                            let selected = app.selected_row == Some(l);
+                        for &row in &used {
+                            let l = crate::model::row_layer(row);
+                            let selected = app.selected_row == Some(row);
                             // the whole row is tinted (ROW_SELECTED) instead of an orange box per cell
                             let cell = |ui: &mut egui::Ui, text: String| {
                                 let t = egui::RichText::new(text).color(if selected { crate::theme::p().row_selected_text } else { crate::theme::p().text });
@@ -2283,7 +2295,7 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
                             let r1 = cell(ui, layer_name(l).to_string());
                             let (rect, r2) = ui.allocate_exact_size(vec2(46.0, 16.0), Sense::click());
                             ui.painter().rect_filled(rect, 3.0, layer_color(l));
-                            let cs = &app.doc.layers[l];
+                            let cs = app.doc.row_cut(row);
                             let r3 = cell(ui, mode_it(cs.mode).to_string());
                             let r4 = cell(ui, format!("{:.0} / {:.0}", speed_value(cs.speed), cs.max_power));
                             let (mut o, mut s, mut a) = (cs.output, cs.show, cs.air);
@@ -2294,17 +2306,17 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
                             ui.end_row();
                             if ch {
                                 app.checkpoint_now();
-                                let cs = &mut app.doc.layers[l];
+                                let cs = app.doc.row_cut_mut(row);
                                 cs.output = o;
                                 cs.show = s;
                                 cs.air = a;
                             }
                             for r in [&r1, &r2, &r3, &r4] {
                                 if r.clicked() {
-                                    app.selected_row = Some(l);
+                                    app.selected_row = Some(row);
                                 }
                                 if r.double_clicked() {
-                                    app.editor_layer = Some(l);
+                                    app.editor_layer = Some(row);
                                 }
                             }
                         }
@@ -2326,9 +2338,10 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
                 }
                 ui.add_space(10.0);
                 if crate::icons::button(ui, crate::icons::Ic::Trash, vec2(32.0, 26.0), 15.0, tr("Elimina il livello selezionato e il suo contenuto")) {
-                    if let Some(l) = app.selected_row {
+                    if let Some(row) = app.selected_row {
                         app.checkpoint_now();
-                        app.doc.shapes.retain(|s| s.layer != l);
+                        let gone: Vec<u64> = app.doc.shapes.iter().filter(|s| app.doc.row_of(s) == row).map(|s| s.id).collect();
+                        app.doc.shapes.retain(|s| !gone.contains(&s.id));
                         app.selection.clear();
                     }
                 }
@@ -2339,11 +2352,12 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
             });
         });
         ui.add_space(6.0);
-        let Some(l) = app.selected_row else {
+        let Some(row) = app.selected_row else {
             quick_edit_disabled(ui);
             return;
         };
-        let mut cs = app.doc.layers[l].clone();
+        let l = crate::model::row_layer(row);
+        let mut cs = app.doc.row_cut(row).clone();
         let mut changed = false;
         egui::Grid::new("quick").num_columns(4).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
             ui.label(tr("Colore livello"));
@@ -2367,18 +2381,18 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
             changed |= ui.add_enabled(min_on, crate::i18n::dv(&mut cs.min_power).speed(0.5).range(0.0..=100.0).max_decimals(2)).changed();
             ui.end_row();
             ui.label(tr("Modalità"));
-            changed |= mode_combo(ui, "quick_mode", &mut cs, app.doc.layer_art(l), None);
+            changed |= mode_combo(ui, "quick_mode", &mut cs, app.doc.row_art(row), None);
             ui.end_row();
         });
         if ui.button(tr("Altre impostazioni…")).clicked() {
-            app.editor_layer = Some(l);
+            app.editor_layer = Some(row);
         }
         if changed {
             if cs.min_power > cs.max_power {
                 cs.min_power = cs.max_power;
             }
             app.checkpoint(frame_nr);
-            app.doc.layers[l] = cs;
+            *app.doc.row_cut_mut(row) = cs;
         }
     });
 }
@@ -2415,7 +2429,7 @@ fn quick_edit_disabled(ui: &mut egui::Ui) {
 }
 
 fn move_layer(app: &mut RayEtch, dir: i32) {
-    let Some(l) = app.selected_row else { return };
+    let Some(l) = app.selected_row.map(crate::model::row_layer) else { return };
     let mut order = app.doc.used_layers();
     let Some(i) = order.iter().position(|x| *x == l) else { return };
     let j = i as i32 + dir;
@@ -2718,6 +2732,9 @@ fn shape_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
             Geometry::Image { .. } => tr("Immagine"),
         });
         ui.end_row();
+        ui.label(tr("Priorità ordine taglio"));
+        changed |= ui.add(crate::i18n::dv(&mut s.priority).range(-1000..=1000)).changed();
+        ui.end_row();
         ui.label(tr("Livello"));
         egui::ComboBox::from_id_salt("shape_layer").selected_text(layer_name(s.layer)).show_ui(ui, |ui| {
             for i in 0..LAYER_COUNT {
@@ -2763,6 +2780,33 @@ fn shape_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
             Geometry::Image { px_w, px_h, .. } => {
                 ui.label(tr("Pixel"));
                 ui.label(format!("{} × {}", px_w, px_h));
+                ui.end_row();
+                // the original's image properties (reference picture 39)
+                let dv = crate::i18n::dv;
+                ui.label(tr("Scala di potenza"));
+                changed |= ui.add(dv(&mut s.power_scale).speed(0.5).range(0.0..=100.0).max_decimals(3)).changed();
+                ui.end_row();
+                ui.label(tr("Bloccato"));
+                changed |= switch(ui, &mut s.locked, "").changed();
+                ui.end_row();
+                let a = &mut s.adjust;
+                ui.label(tr("Gamma"));
+                changed |= ui.add(dv(&mut a.gamma).speed(0.01).range(0.1..=4.0).max_decimals(3)).changed();
+                ui.end_row();
+                ui.label(tr("Contrasto"));
+                changed |= ui.add(dv(&mut a.contrast).speed(0.5).range(-100.0..=100.0).max_decimals(3)).changed();
+                ui.end_row();
+                ui.label(tr("Luminosità"));
+                changed |= ui.add(dv(&mut a.brightness).speed(0.5).range(-100.0..=100.0).max_decimals(3)).changed();
+                ui.end_row();
+                ui.label(tr("Ottimizza Raggio"));
+                changed |= ui.add(crate::i18n::dv(&mut a.sharpen_radius).range(0..=20)).changed();
+                ui.end_row();
+                ui.label(tr("Ottimizza Quantità"));
+                changed |= ui.add(dv(&mut a.sharpen_amount).speed(1.0).range(0.0..=500.0).max_decimals(3)).changed();
+                ui.end_row();
+                ui.label(tr("Ottimizza rimozione disturbi"));
+                changed |= ui.add(crate::i18n::dv(&mut a.denoise).range(0..=5)).changed();
                 ui.end_row();
             }
             Geometry::Path { subpaths } => {
@@ -3157,7 +3201,7 @@ fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: Lay
                     changed |= speed_field(ui, &mut cs.speed, 1, Some(88.0)).changed();
                     ui.add_space(8.0);
                     changed |= pill_toggle(ui, &mut cs.air);
-                    ui.label(tr("Air assist"));
+                    ui.label(tr("Assistenza aria"));
                 });
                 ui.end_row();
                 right_label(ui, tr("Potenza max (%)"));
@@ -3240,7 +3284,7 @@ fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: Lay
                                 }
                             });
                         });
-                        right_label(ui, tr("Pass-through"));
+                        right_label(ui, tr("Passaggio diretto"));
                         changed |= pill_toggle(ui, &mut cs.pass_through);
                         ui.end_row();
 
@@ -3337,7 +3381,7 @@ fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: Lay
         if ui.add(ok).clicked() {
             *action = Some("ok");
         }
-        if ui.add(egui::Button::new("Cancel").min_size(vec2(78.0, 24.0))).clicked() {
+        if ui.add(egui::Button::new(crate::i18n::cancel()).min_size(vec2(78.0, 24.0))).clicked() {
             *action = Some("cancel");
         }
     });
@@ -3397,15 +3441,16 @@ fn test_setting_editor(app: &mut RayEtch, ctx: &egui::Context) {
 
 /// "Editor impostazioni di taglio" for the layer in `app.editor_layer`.
 pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
-    if let Some(l) = app.editor_layer {
+    if let Some(row) = app.editor_layer {
+        let l = crate::model::row_layer(row);
         app.doc.lock_cut_mode(l);
-        let art = app.doc.layer_art(l);
+        let art = app.doc.row_art(row);
         // snapshot the layer when the editor opens, so Annulla can put it back
-        if app.editor_orig.as_ref().map(|(i, _)| *i) != Some(l) {
-            app.editor_orig = Some((l, app.doc.layers[l].clone()));
+        if app.editor_orig.as_ref().map(|(i, _)| *i) != Some(row) {
+            app.editor_orig = Some((row, app.doc.row_cut(row).clone()));
         }
         let mut open = true;
-        let mut cs = app.doc.layers[l].clone();
+        let mut cs = app.doc.row_cut(row).clone();
         let mut changed = false;
         let mut tab = app.editor_tab;
         let manual_tab_count: usize = app.doc.shapes.iter().filter(|s| s.layer == l).map(|s| s.tabs.len()).sum();
@@ -3738,16 +3783,16 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
             if cs.min_power > cs.max_power {
                 cs.min_power = cs.max_power;
             }
-            cs.mode = app.doc.layer_art(l).clamp(cs.mode);
+            cs.mode = app.doc.row_art(row).clamp(cs.mode);
             app.checkpoint(ctx.cumulative_frame_nr());
-            app.doc.layers[l] = cs;
+            *app.doc.row_cut_mut(row) = cs;
         }
         let cancel = action == Some("cancel") || !open;
         if cancel {
             if let Some((i, orig)) = app.editor_orig.take() {
-                if serde_json::to_string(&app.doc.layers[i]).ok() != serde_json::to_string(&orig).ok() {
+                if serde_json::to_string(app.doc.row_cut(i)).ok() != serde_json::to_string(&orig).ok() {
                     app.checkpoint(ctx.cumulative_frame_nr());
-                    app.doc.layers[i] = orig;
+                    *app.doc.row_cut_mut(i) = orig;
                 }
             }
         }

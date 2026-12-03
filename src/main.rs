@@ -1,8 +1,11 @@
 // On Windows, start as a window app (no extra black console window).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod adjustwin;
+mod tracewin;
 mod app;
 mod barcode;
+mod ctxmenu;
 mod barcode_dicts;
 mod trim;
 mod vartext;

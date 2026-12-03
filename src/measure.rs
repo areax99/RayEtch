@@ -159,7 +159,7 @@ pub fn shape_info(s: &Shape) -> ShapeInfo {
 pub fn hit_prim(app: &RayEtch, p: P2, tol: f64) -> Option<(u64, usize)> {
     let mut best: Option<(u64, usize, f64)> = None;
     for s in app.doc.shapes.iter().rev() {
-        if !app.doc.layers[s.layer].show {
+        if !app.doc.cut_of(s).show {
             continue;
         }
         let b = s.bbox();

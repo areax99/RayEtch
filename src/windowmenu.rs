@@ -21,7 +21,7 @@ fn toggles() -> Vec<(&'static str, &'static str, fn(&mut crate::prefs::Shown) ->
         ("show_arrange", tr("Organizza"), |s| &mut s.arrange),
         ("show_distribute", tr("Disponi (lungo)"), |s| &mut s.distribute),
         ("show_palette", tr("Tavolozza colori"), |s| &mut s.palette),
-        ("show_docking", tr("Docking"), |s| &mut s.docking),
+        ("show_docking", tr("Aggancio pannelli"), |s| &mut s.docking),
         ("show_modes", tr("Modalità"), |s| &mut s.modes),
     ]
 }
@@ -45,7 +45,7 @@ const NOT_YET: [(&str, &str); 5] = [
     ("dock_camera_pnc", "Telecamera Stampa e taglia (Labs)"),
     ("dock_cameras", "Telecamere/Sovrapposizioni"),
     ("dock_files", "Elenco file"),
-    ("dock_macros", "Macros"),
+    ("dock_macros", "Macro"),
 ];
 
 pub fn rows(app: &RayEtch) -> Vec<FileRow> {
@@ -98,11 +98,30 @@ pub fn rows_from(p: &crate::prefs::Prefs, _has_sel: bool, can_preview: bool) -> 
         panels.push((l.to_string(), it(id, mark(on, l), "", true)));
     }
     // Pages: the page tabs (Impostazioni editor › "Mostra le linguette di selezione delle pagine")
-    panels.push((tr("Pages").to_string(), it("dock_pages", mark(p.show_page_tabs, tr("Pages")), "", true)));
-    let order = ["Libreria artistica", "Telecamera Stampa e taglia (Labs)", "Telecamere/Sovrapposizioni", "Console", "Tagli / Livelli", "Laser", "Elenco file", "Macros", "Libreria dei materiali", "Sposta", "Pages", "Proprietà forma", "Testo variabile"];
+    panels.push((tr("Pagine").to_string(), it("dock_pages", mark(p.show_page_tabs, tr("Pagine")), "", true)));
+    let order = ["Libreria artistica", "Telecamera Stampa e taglia (Labs)", "Telecamere/Sovrapposizioni", "Console", "Tagli / Livelli", "Laser", "Elenco file", "Macro", "Libreria dei materiali", "Sposta", "Pagine", "Proprietà forma", "Testo variabile"];
     panels.sort_by_key(|(l, _)| order.iter().position(|o| tr(o) == l).unwrap_or(99));
     v.extend(panels.into_iter().map(|p| p.1));
     v
+}
+
+/// The toolbars and panels as the right-click menu's Finestra submenu lists them (reference
+/// picture 37, the original's order): (menu id, label, shown, available).
+pub fn panel_list(app: &RayEtch) -> Vec<(&'static str, &'static str, bool, bool)> {
+    let mut shown = app.prefs.shown.clone();
+    let mut all: Vec<(&'static str, &'static str, bool, bool)> = NOT_YET.iter().map(|(id, l)| (*id, tr(l), false, false)).collect();
+    for (id, l, f) in toggles() {
+        all.push((id, l, *f(&mut shown), true));
+    }
+    for (id, l, f, _) in docks() {
+        all.push((id, l, *f(&mut shown), true));
+    }
+    let order = [
+        "dock_art", "show_arrange", "show_distribute", "show_modifiers", "dock_camera_pnc", "dock_cameras", "dock_console", "dock_macros", "dock_cuts", "show_palette", "show_docking",
+        "dock_laser", "dock_files", "dock_library", "show_main", "show_modes", "show_numeric", "dock_move", "dock_shape", "show_text", "show_creation", "dock_vartext",
+    ];
+    all.sort_by_key(|r| order.iter().position(|o| *o == r.0).unwrap_or(99));
+    all
 }
 
 /// Run a Finestra item; false when `id` isn't one of them.

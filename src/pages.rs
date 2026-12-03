@@ -242,4 +242,20 @@ mod tests {
         assert!(matches!(d.shapes[0].geom, crate::model::Geometry::Rect { .. }));
         assert_eq!(d.pages[1].shapes.len(), 1);
     }
+
+    /// Tagli / Livelli lists the same rows on every page: a layer used on another page stays.
+    #[test]
+    fn layers_are_the_same_on_every_page() {
+        let mut d = Document::default();
+        d.ensure_pages();
+        d.add_shape(Shape::new(0, crate::model::Geometry::Rect { w: 10.0, h: 10.0, radius: 0.0 }, 3, 0.0, 0.0));
+        d.pages.push(Page { name: "B".into(), shapes: Vec::new() });
+        d.show_page(1);
+        d.add_shape(Shape::new(0, crate::model::Geometry::Ellipse { rx: 5.0, ry: 5.0 }, 7, 0.0, 0.0));
+        // the project's cut order, the same on both pages
+        assert_eq!(d.used_layers(), vec![3, 7]);
+        assert_eq!(d.cut_rows(), vec![3, 7]);
+        d.show_page(0);
+        assert_eq!(d.used_layers(), vec![3, 7]);
+    }
 }

@@ -625,11 +625,11 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Modalità immagine", ["Image Mode", "Modo de imagen", "Bildmodus", "Mode image"]),
     ("Editor impostazioni di taglio", ["Cut Settings Editor", "Editor de ajustes de corte", "Schnitteinstellungen", "Éditeur de réglages de découpe"]),
     ("Potenza max (%)", ["Max power (%)", "Potencia máx. (%)", "Max. Leistung (%)", "Puissance max. (%)"]),
-    ("Air assist", ["Air assist", "Asistencia de aire", "Luftunterstützung", "Assistance d'air"]),
+    ("Assistenza aria", ["Air assist", "Asistencia de aire", "Luftunterstützung", "Assistance d'air"]),
     ("Scansione bidirezionale", ["Bi-directional scan", "Escaneo bidireccional", "Bidirektionaler Scan", "Balayage bidirectionnel"]),
     ("DPI", ["DPI", "DPI", "DPI", "DPI"]),
     ("Correzione larghezza punto", ["Dot width correction", "Corrección del ancho de punto", "Punktbreitenkorrektur", "Correction de largeur de point"]),
-    ("Pass-through", ["Pass-through", "Pass-through", "Pass-through", "Pass-through"]),
+    ("Passaggio diretto", ["Pass-through", "Paso directo", "Durchreichen", "Passage direct"]),
     ("Celle per pollice", ["Cells per inch", "Celdas por pulgada", "Zellen pro Zoll", "Cellules par pouce"]),
     ("Angolo di mezzitoni", ["Halftone angle", "Ángulo de semitonos", "Rasterwinkel", "Angle de demi-teinte"]),
     ("Esempio di dithering", ["Dithering example", "Ejemplo de tramado", "Rasterbeispiel", "Exemple de tramage"]),
@@ -822,7 +822,7 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Scollegato", ["Disconnected", "Desconectado", "Getrennt", "Déconnecté"]),
     ("Collegato", ["Connected", "Conectado", "Verbunden", "Connecté"]),
     ("RayEtch 1.0 — software laser libero, licenza open source Apache 2.0. Nessuna attivazione richiesta.", ["RayEtch 1.0 — free laser software, open-source Apache 2.0 licence. No activation required.", "RayEtch 1.0 — software láser libre, licencia de código abierto Apache 2.0. No requiere activación.", "RayEtch 1.0 — freie Lasersoftware, Open-Source-Lizenz Apache 2.0. Keine Aktivierung nötig.", "RayEtch 1.0 — logiciel laser libre, licence open source Apache 2.0. Aucune activation requise."]),
-    ("RayEtch project", ["RayEtch project", "Proyecto RayEtch", "RayEtch-Projekt", "Projet RayEtch"]),
+    ("Progetto RayEtch", ["RayEtch project", "Proyecto RayEtch", "RayEtch-Projekt", "Projet RayEtch"]),
     ("Supported files", ["Supported files", "Archivos compatibles", "Unterstützte Dateien", "Fichiers pris en charge"]),
     ("Images", ["Images", "Imágenes", "Bilder", "Images"]),
     ("Tutti supportati", ["All supported", "Todos los compatibles", "Alle unterstützten", "Tous pris en charge"]),
@@ -1047,7 +1047,7 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Esportazione non riuscita: {}", ["Export failed: {}", "Exportación fallida: {}", "Export fehlgeschlagen: {}", "Échec de l'export : {}"]),
     ("Facoltativa, per essere ricontattato: sarà visibile pubblicamente", ["Optional, to be contacted back: it will be publicly visible", "Opcional, para que te contacten: será visible públicamente", "Optional, um kontaktiert zu werden: wird öffentlich sichtbar sein", "Facultatif, pour être recontacté : sera visible publiquement"]),
     ("Fai clic e trascina per creare e dimensionare un nuovo codice a barre", ["Click and drag to create and size a new barcode", "Haz clic y arrastra para crear y dimensionar un nuevo código de barras", "Klicken und ziehen, um einen neuen Barcode zu erstellen und zu skalieren", "Cliquez et faites glisser pour créer et dimensionner un nouveau code-barres"]),
-    ("Fallback", ["Fallback", "Alternativa", "Ersatz", "Repli"]),
+    ("Alternativa", ["Fallback", "Alternativa", "Ersatz", "Repli"]),
     ("Fare doppio clic sulla selezione per visualizzare la finestra di dialogo Modifica testo", ["Double-click the selection to show the Edit text dialog", "Doble clic en la selección para mostrar el diálogo Editar texto", "Doppelklick auf die Auswahl öffnet den Dialog Text bearbeiten", "Double-cliquer sur la sélection pour afficher la fenêtre Modifier le texte"]),
     ("Fessure ridimensionate: {}", ["Slots resized: {}", "Ranuras redimensionadas: {}", "Schlitze angepasst: {}", "Fentes redimensionnées : {}"]),
     ("File di preferenze non valido: {}", ["Invalid preferences file: {}", "Archivo de preferencias no válido: {}", "Ungültige Einstellungsdatei: {}", "Fichier de préférences non valide : {}"]),
@@ -1617,7 +1617,7 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Attiva / disattiva Wireframe / Riempito", ["Toggle Wireframe / Filled", "Alternar malla / relleno", "Drahtgitter / Gefüllt umschalten", "Basculer filaire / rempli"]),
     ("Attiva/disattiva pannelli laterali", ["Toggle side panels", "Mostrar/ocultar paneles laterales", "Seitenleisten ein/aus", "Afficher/masquer les panneaux latéraux"]),
     ("Disponi (lungo)", ["Arrange (long)", "Disponer (largo)", "Anordnen (lang)", "Disposer (long)"]),
-    ("Docking", ["Docking", "Acoplar", "Andocken", "Ancrage"]),
+    ("Aggancio pannelli", ["Docking", "Acoplar", "Andocken", "Ancrage"]),
     ("Modificatori", ["Modifiers", "Modificadores", "Modifikatoren", "Modificateurs"]),
     ("Modifiche numeriche", ["Numeric edits", "Ediciones numéricas", "Numerische Bearbeitung", "Modifications numériques"]),
     ("Opzioni testo", ["Text options", "Opciones de texto", "Textoptionen", "Options de texte"]),
@@ -1634,8 +1634,8 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Telecamera Stampa e taglia (Labs)", ["Camera print and cut (Labs)", "Cámara imprimir y cortar (Labs)", "Kamera Drucken und Schneiden (Labs)", "Caméra imprimer et découper (Labs)"]),
     ("Telecamere/Sovrapposizioni", ["Cameras/Overlays", "Cámaras/Superposiciones", "Kameras/Überlagerungen", "Caméras/Superpositions"]),
     ("Elenco file", ["File list", "Lista de archivos", "Dateiliste", "Liste des fichiers"]),
-    ("Macros", ["Macros", "Macros", "Makros", "Macros"]),
-    ("Pages", ["Pages", "Páginas", "Seiten", "Pages"]),
+    ("Macro", ["Macros", "Macros", "Makros", "Macros"]),
+    ("Pagine", ["Pages", "Páginas", "Seiten", "Pages"]),
     // Finestra submenu
     ("Stile visualizzazione", ["Display style", "Estilo de visualización", "Anzeigestil", "Style d'affichage"]),
     // Modifica nodi tool (pictures 22-32)
@@ -1772,6 +1772,86 @@ static ROWS: &[(&str, [&str; 4])] = &[
     // LightBurn projects
     ("Progetto LightBurn", ["LightBurn project", "Proyecto LightBurn", "LightBurn-Projekt", "Projet LightBurn"]),
     ("Aperto progetto LightBurn {} ({} forme)", ["Opened LightBurn project {} ({} shapes)", "Proyecto LightBurn abierto {} ({} formas)", "LightBurn-Projekt geöffnet {} ({} Formen)", "Projet LightBurn ouvert {} ({} formes)"]),
+    // right-click menu
+    ("Aggiungi alla nuova libreria artistica", ["Add to new art library", "Añadir a una nueva biblioteca de arte", "Zu neuer Kunstbibliothek hinzufügen", "Ajouter à une nouvelle bibliothèque artistique"]),
+    ("Mostra proprietà", ["Show properties", "Mostrar propiedades", "Eigenschaften anzeigen", "Afficher les propriétés"]),
+    // image mask
+    ("Rimuovi maschera", ["Remove mask", "Quitar máscara", "Maske entfernen", "Retirer le masque"]),
+    ("Maschera rimossa", ["Mask removed", "Máscara quitada", "Maske entfernt", "Masque retiré"]),
+    // image mask (2)
+    ("Rimuovi maschera dall'immagine", ["Remove image mask", "Quitar la máscara de la imagen", "Bildmaske entfernen", "Retirer le masque de l'image"]),
+    ("Ritaglia immagine e separa maschera", ["Crop image and detach mask", "Recortar imagen y separar máscara", "Bild zuschneiden und Maske lösen", "Recadrer l'image et détacher le masque"]),
+    ("Immagine ritagliata, maschera separata", ["Image cropped, mask detached", "Imagen recortada, máscara separada", "Bild zugeschnitten, Maske gelöst", "Image recadrée, masque détaché"]),
+    ("La maschera non copre l'immagine", ["The mask doesn't cover the image", "La máscara no cubre la imagen", "Die Maske deckt das Bild nicht ab", "Le masque ne couvre pas l'image"]),
+    // mask crop
+    ("Ritaglia immagine con la maschera", ["Crop image with the mask", "Recortar imagen con la máscara", "Bild mit der Maske zuschneiden", "Recadrer l'image avec le masque"]),
+    ("Immagine ritagliata con la maschera", ["Image cropped with the mask", "Imagen recortada con la máscara", "Bild mit der Maske zugeschnitten", "Image recadrée avec le masque"]),
+    // image properties
+    ("Scala di potenza", ["Power scale", "Escala de potencia", "Leistungsskalierung", "Échelle de puissance"]),
+    ("Bloccato", ["Locked", "Bloqueado", "Gesperrt", "Verrouillé"]),
+    ("Ottimizza Raggio", ["Enhance radius", "Radio de mejora", "Schärfe-Radius", "Rayon d'amélioration"]),
+    ("Ottimizza Quantità", ["Enhance amount", "Cantidad de mejora", "Schärfe-Stärke", "Quantité d'amélioration"]),
+    ("Ottimizza rimozione disturbi", ["Enhance denoise", "Reducción de ruido", "Rauschentfernung", "Réduction du bruit"]),
+    // adjust image window
+    ("Ripristina tutto", ["Reset all", "Restablecer todo", "Alles zurücksetzen", "Tout réinitialiser"]),
+    ("Inverti Display", ["Invert display", "Invertir vista", "Anzeige invertieren", "Inverser l'affichage"]),
+    ("Impostazioni Livello", ["Layer settings", "Ajustes de capa", "Ebeneneinstellungen", "Paramètres du calque"]),
+    ("Impostazioni immagine", ["Image settings", "Ajustes de imagen", "Bildeinstellungen", "Paramètres de l'image"]),
+    ("Modalità Immagine:", ["Image mode:", "Modo de imagen:", "Bildmodus:", "Mode image :"]),
+    ("Intervallo Linea (mm)", ["Line interval (mm)", "Intervalo de línea (mm)", "Zeilenabstand (mm)", "Intervalle de ligne (mm)"]),
+    ("Contrasto:", ["Contrast:", "Contraste:", "Kontrast:", "Contraste :"]),
+    ("Luminosità:", ["Brightness:", "Brillo:", "Helligkeit:", "Luminosité :"]),
+    ("Gamma:", ["Gamma:", "Gamma:", "Gamma:", "Gamma :"]),
+    ("Ottimizza Raggio:", ["Enhance radius:", "Radio de mejora:", "Schärfe-Radius:", "Rayon d'amélioration :"]),
+    ("Ottimizza Quantità:", ["Enhance amount:", "Cantidad de mejora:", "Schärfe-Stärke:", "Quantité d'amélioration :"]),
+    ("Regolazioni annullate ({})", ["Adjustments cancelled ({})", "Ajustes cancelados ({})", "Anpassungen verworfen ({})", "Réglages annulés ({})"]),
+    ("Priorità ordine taglio", ["Cut order priority", "Prioridad de orden de corte", "Schnittreihenfolge-Priorität", "Priorité d'ordre de découpe"]),
+    // adjust image zoom
+    ("Riduci entrambe le immagini", ["Zoom both images out", "Alejar ambas imágenes", "Beide Bilder verkleinern", "Dézoomer les deux images"]),
+    ("Ingrandisci entrambe le immagini", ["Zoom both images in", "Acercar ambas imágenes", "Beide Bilder vergrößern", "Zoomer les deux images"]),
+    ("Adatta", ["Fit", "Ajustar", "Einpassen", "Ajuster"]),
+    ("Mostra le immagini intere (anche doppio clic)", ["Show the whole images (or double-click)", "Mostrar las imágenes completas (o doble clic)", "Ganze Bilder zeigen (oder Doppelklick)", "Afficher les images entières (ou double-clic)"]),
+    ("Rotellina: zoom · trascina: sposta", ["Wheel: zoom · drag: pan", "Rueda: zoom · arrastrar: mover", "Mausrad: Zoom · Ziehen: verschieben", "Molette : zoom · glisser : déplacer"]),
+    // image presets
+    ("Salva le impostazioni predefinite in un file", ["Save the presets to a file", "Guardar los ajustes predefinidos en un archivo", "Voreinstellungen in eine Datei speichern", "Enregistrer les préréglages dans un fichier"]),
+    ("Impostazioni predefinite salvate in {}", ["Presets saved to {}", "Ajustes predefinidos guardados en {}", "Voreinstellungen gespeichert in {}", "Préréglages enregistrés dans {}"]),
+    ("Salvataggio non riuscito", ["Saving failed", "Error al guardar", "Speichern fehlgeschlagen", "Échec de l'enregistrement"]),
+    ("Carica impostazioni predefinite da un file", ["Load presets from a file", "Cargar ajustes predefinidos de un archivo", "Voreinstellungen aus Datei laden", "Charger des préréglages depuis un fichier"]),
+    ("Impostazioni predefinite caricate: {}", ["Presets loaded: {}", "Ajustes predefinidos cargados: {}", "Voreinstellungen geladen: {}", "Préréglages chargés : {}"]),
+    ("Il file non contiene impostazioni predefinite", ["The file holds no presets", "El archivo no contiene ajustes predefinidos", "Die Datei enthält keine Voreinstellungen", "Le fichier ne contient aucun préréglage"]),
+    ("Elimina l'impostazione predefinita scelta", ["Delete the chosen preset", "Eliminar el ajuste predefinido elegido", "Gewählte Voreinstellung löschen", "Supprimer le préréglage choisi"]),
+    ("Salva le impostazioni attuali come predefinite", ["Save the current settings as a preset", "Guardar los ajustes actuales como predefinidos", "Aktuelle Einstellungen als Voreinstellung speichern", "Enregistrer les réglages actuels comme préréglage"]),
+    ("Salva come:", ["Save as:", "Guardar como:", "Speichern als:", "Enregistrer sous :"]),
+    // image preset groups
+
+    // invert display tip
+    ("Mostra l'immagine finale con i colori invertiti, solo sullo schermo: utile per vedere come apparirà su un materiale scuro, dove il laser schiarisce invece di scurire. Non cambia l'incisione.", ["Shows the final image with inverted colours, on screen only: useful to see how it will look on a dark material, where the laser lightens instead of darkening. It doesn't change the engraving.", "Muestra la imagen final con los colores invertidos, solo en pantalla: útil para ver cómo quedará en un material oscuro, donde el láser aclara en lugar de oscurecer. No cambia el grabado.", "Zeigt das fertige Bild mit umgekehrten Farben, nur auf dem Bildschirm: nützlich, um zu sehen, wie es auf dunklem Material aussieht, wo der Laser aufhellt statt abzudunkeln. Die Gravur ändert sich nicht.", "Affiche l'image finale en couleurs inversées, à l'écran seulement : utile pour voir le rendu sur un matériau sombre, où le laser éclaircit au lieu d'assombrir. Ne change pas la gravure."]),
+    // built-in image presets
+    ("Base", ["Basic", "Básico", "Basis", "Basique"]),
+    ("Vernice nera su bianco", ["Black paint on white", "Pintura negra sobre blanco", "Schwarze Farbe auf Weiß", "Peinture noire sur blanc"]),
+    // translation audit
+    ("Predefinito", ["Default", "Predeterminado", "Standard", "Par défaut"]),
+    ("Livello di correzione errori", ["Error correction level", "Nivel de corrección de errores", "Fehlerkorrekturstufe", "Niveau de correction d'erreur"]),
+    // trace image window
+    ("Taglio esterno", ["Cutoff", "Corte", "Untergrenze", "Seuil bas"]),
+    ("Traccia trasparenza", ["Trace transparency", "Trazar transparencia", "Transparenz nachzeichnen", "Tracer la transparence"]),
+    ("Traccia della linea centrale", ["Centerline trace", "Trazar línea central", "Mittellinie nachzeichnen", "Tracer la ligne centrale"]),
+    ("Traccia schizzo", ["Sketch trace", "Trazar boceto", "Skizze nachzeichnen", "Tracer l'esquisse"]),
+    ("Elimina l'immagine dopo la traccia", ["Delete image after trace", "Eliminar la imagen después de trazar", "Bild nach dem Nachzeichnen löschen", "Supprimer l'image après le tracé"]),
+    ("Ignora meno di", ["Ignore less than", "Ignorar menos de", "Ignorieren unter", "Ignorer moins de"]),
+    ("Le parti più piccole di questi pixel non vengono tracciate", ["Parts smaller than these pixels are not traced", "Las partes menores que estos píxeles no se trazan", "Teile kleiner als diese Pixel werden nicht nachgezeichnet", "Les parties plus petites que ces pixels ne sont pas tracées"]),
+    ("Arrotonda i gradini dei pixel", ["Rounds the pixel steps", "Redondea los escalones de los píxeles", "Rundet die Pixelstufen ab", "Arrondit les marches des pixels"]),
+    ("Ottimizza", ["Optimize", "Optimizar", "Optimieren", "Optimiser"]),
+    ("Toglie i punti che spostano la linea meno di questi pixel", ["Removes points that move the line by less than these pixels", "Quita los puntos que mueven la línea menos de estos píxeles", "Entfernt Punkte, die die Linie um weniger als diese Pixel verschieben", "Retire les points qui déplacent la ligne de moins de ces pixels"]),
+    ("Dissolvenza immagine", ["Fade image", "Atenuar imagen", "Bild abblenden", "Estomper l'image"]),
+    ("Mostra punti", ["Show points", "Mostrar puntos", "Punkte anzeigen", "Afficher les points"]),
+    ("Cancella limite", ["Clear boundary", "Borrar límite", "Begrenzung löschen", "Effacer la limite"]),
+    ("Trascina sull'anteprima per tracciare solo una parte", ["Drag on the preview to trace only a part", "Arrastra sobre la vista previa para trazar solo una parte", "Auf der Vorschau ziehen, um nur einen Teil nachzuzeichnen", "Faites glisser sur l'aperçu pour ne tracer qu'une partie"]),
+    ("{} x {} · {} linee", ["{} x {} · {} lines", "{} x {} · {} líneas", "{} x {} · {} Linien", "{} x {} · {} lignes"]),
+    // proportion key on Windows
+    ("Maiusc: rapporto 1:1 · Ctrl: dal centro", ["Shift: 1:1 ratio · Ctrl: from centre", "Mayús: proporción 1:1 · Ctrl: desde el centro", "Umschalt: 1:1 · Strg: von der Mitte", "Maj : rapport 1:1 · Ctrl : depuis le centre"]),
+    // rotate arrows
+    ("Trascina la freccia per ruotare liberamente intorno al centro", ["Drag the arrow to rotate freely about the centre", "Arrastra la flecha para girar libremente alrededor del centro", "Pfeil ziehen, um frei um die Mitte zu drehen", "Faites glisser la flèche pour tourner librement autour du centre"]),
 ];
 
 #[cfg(test)]

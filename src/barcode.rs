@@ -679,7 +679,7 @@ pub fn window(app: &mut crate::app::RayEtch, ctx: &egui::Context) {
             if !steps.is_empty() {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Error Correction Level").strong());
+                    ui.label(RichText::new(tr("Livello di correzione errori")).strong());
                     let mut v = d.spec.ecc.min(steps.len() - 1);
                     ui.add_space(20.0);
                     if ui.add(egui::Slider::new(&mut v, 0..=steps.len() - 1).show_value(false)).changed() {

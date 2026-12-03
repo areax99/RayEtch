@@ -251,6 +251,8 @@ pub struct RayEtch {
     pub repaint_ctx: Option<egui::Context>,
     pub current_layer: usize,
     pub selected_row: Option<usize>,
+    /// Traccia immagine asked for this picture: its window opens at the next frame.
+    pub trace_request: Option<u64>,
     /// The canvas selection the layer list last followed: when it changes, the row of the last
     /// selected object's layer is selected (the person's request).
     pub row_follows: Vec<u64>,
@@ -653,6 +655,7 @@ impl RayEtch {
             repaint_ctx: None,
             current_layer: 0,
             selected_row: None,
+            trace_request: None,
             row_follows: Vec::new(),
             right_tab: RightTab::Laser,
             reset_layout: false,
@@ -903,7 +906,7 @@ impl RayEtch {
 
     fn open_dialog_now(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter(tr("RayEtch project"), &["rayetch", "beamforge", "json", crate::filemenu::TEMPLATE_EXT])
+            .add_filter(tr("Progetto RayEtch"), &["rayetch", "beamforge", "json", crate::filemenu::TEMPLATE_EXT])
             .add_filter(tr("Progetto LightBurn"), &["lbrn2", "lbrn"])
             .pick_file()
         {
@@ -973,16 +976,15 @@ impl RayEtch {
             c.name = layer_name(i);
             d.layers.push(c);
         }
-        for c in crate::formats::project::lightburn_cuts(&bytes) {
-            if let Some(l) = d.layers.get_mut(c.index) {
-                c.apply(l);
-            }
-        }
         // the file's group numbers become ids of this document
         let mut map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
         for mut s in shapes {
             s.groups = s.groups.iter().map(|g| *map.entry(*g).or_insert_with(|| d.alloc_id())).collect();
             d.add_shape(s);
+        }
+        // the layers' settings, each on its row (pictures or lines) now that the shapes are in
+        for c in crate::formats::project::lightburn_cuts(&bytes) {
+            crate::formats::project::apply_lightburn_cut(&mut d, &c);
         }
         self.doc = d;
         self.path = None;
@@ -999,7 +1001,7 @@ impl RayEtch {
 
     pub fn save(&mut self, save_as: bool) {
         let path = if save_as || self.path.is_none() {
-            rfd::FileDialog::new().add_filter(tr("RayEtch project"), &["rayetch"]).set_file_name("design.rayetch").save_file()
+            rfd::FileDialog::new().add_filter(tr("Progetto RayEtch"), &["rayetch"]).set_file_name("design.rayetch").save_file()
         } else {
             self.path.clone()
         };
@@ -1110,18 +1112,7 @@ impl RayEtch {
                 self.checkpoint_now();
                 // a LightBurn project's layer settings go to the layers this document doesn't use yet
                 let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                if ext == "lbrn" || ext == "lbrn2" {
-                    let used = self.doc.used_layers();
-                    if let Ok(bytes) = std::fs::read(&p) {
-                        for c in crate::formats::project::lightburn_cuts(&bytes) {
-                            if !used.contains(&c.index)
-                                && let Some(l) = self.doc.layers.get_mut(c.index)
-                            {
-                                c.apply(l);
-                            }
-                        }
-                    }
-                }
+                let used_before = self.doc.used_layers();
                 let mut map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
                 let outer = (self.prefs.group_imported && shapes.len() > 1).then(|| self.doc.alloc_id());
                 let mut ids = Vec::new();
@@ -1133,6 +1124,15 @@ impl RayEtch {
                     }
                     s.groups = gs;
                     ids.push(self.doc.add_shape(s));
+                }
+                if (ext == "lbrn" || ext == "lbrn2")
+                    && let Ok(bytes) = std::fs::read(&p)
+                {
+                    for c in crate::formats::project::lightburn_cuts(&bytes) {
+                        if !used_before.contains(&c.index) {
+                            crate::formats::project::apply_lightburn_cut(&mut self.doc, &c);
+                        }
+                    }
                 }
                 // "Seleziona le forme importate"
                 self.selection = if self.prefs.select_imported { ids } else { Vec::new() };
@@ -2030,7 +2030,7 @@ impl RayEtch {
         }
         self.doc.touch_layer(layer);
         self.current_layer = layer;
-        self.selected_row = Some(layer);
+        self.selected_row = self.doc.shapes.iter().rev().find(|s| sel.contains(&s.id)).map(|s| self.doc.row_of(s)).or(Some(layer));
     }
 
     pub fn make_text_shape(&mut self, at: P2) -> u64 {
@@ -2240,6 +2240,14 @@ impl RayEtch {
                 self.selection = vec![s.id];
             }
         }
+        // RAYETCH_OPEN=trace (for testing): at frame 40 the Traccia immagine window opens on the
+        // first picture
+        if self.screenshot.as_ref().is_some_and(|ss| ss.frames == 40) && std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("trace")) {
+            if let Some(id) = self.doc.shapes.iter().find(|s| matches!(s.geom, Geometry::Image { .. })).map(|s| s.id) {
+                self.selection = vec![id];
+                self.open_trace();
+            }
+        }
         // RAYETCH_OPEN=breakall (for testing): at frame 40 the imported drawing, all selected, is
         // broken apart; prints how many shapes there are and how many are still in a group
         if self.screenshot.as_ref().is_some_and(|ss| ss.frames == 40) && std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("breakall")) {
@@ -2285,7 +2293,9 @@ impl RayEtch {
         if ss.frames == 118 && std::env::var_os("RAYETCH_DUMP_SIZES").is_some() {
             println!("{}", crate::theme::dump_sizes());
         }
-        if ss.frames >= 120 && !ss.requested {
+        // RAYETCH_SHOT_AT=200 (tests): take the picture later, for longer RAYETCH_CLICKS scripts
+        let shot_at = std::env::var("RAYETCH_SHOT_AT").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(120);
+        if ss.frames >= shot_at && !ss.requested {
             ss.requested = true;
             let slot = ss.image.clone();
             ctx.request_screenshot(move |img| {
@@ -2341,9 +2351,14 @@ pub fn scripted_input() -> Vec<(u32, egui::Event)> {
             continue;
         }
         if *kind == "key" {
-            if let Some(k) = egui::Key::from_name(nums) {
+            // "cmd+A" holds Cmd (Ctrl on Windows and Linux)
+            let (modifiers, name) = match nums.strip_prefix("cmd+") {
+                Some(rest) => (egui::Modifiers::COMMAND, rest),
+                None => (egui::Modifiers::default(), *nums),
+            };
+            if let Some(k) = egui::Key::from_name(name) {
                 for (d, pressed) in [(0, true), (1, false)] {
-                    out.push((f + d, egui::Event::Key { key: k, physical_key: None, pressed, repeat: false, modifiers: Default::default() }));
+                    out.push((f + d, egui::Event::Key { key: k, physical_key: None, pressed, repeat: false, modifiers }));
                 }
             }
             continue;
@@ -2354,6 +2369,19 @@ pub fn scripted_input() -> Vec<(u32, egui::Event)> {
                 out.push((f, mv(*x, *y)));
                 out.push((f + 2, btn(*x, *y, true)));
                 out.push((f + 4, btn(*x, *y, false)));
+            }
+            ("rclick", [x, y]) => {
+                let rb = |pressed: bool| egui::Event::PointerButton { pos: egui::pos2(*x, *y), button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+                out.push((f, mv(*x, *y)));
+                out.push((f + 2, rb(true)));
+                out.push((f + 4, rb(false)));
+            }
+            ("dclick", [x, y]) => {
+                out.push((f, mv(*x, *y)));
+                out.push((f + 2, btn(*x, *y, true)));
+                out.push((f + 3, btn(*x, *y, false)));
+                out.push((f + 4, btn(*x, *y, true)));
+                out.push((f + 5, btn(*x, *y, false)));
             }
             ("hold", [x, y]) => {
                 out.push((f, mv(*x, *y)));

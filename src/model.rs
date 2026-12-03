@@ -28,6 +28,21 @@ pub fn layer_name(i: usize) -> String {
     }
 }
 
+/// Tagli / Livelli rows: a layer's vectors have the layer's own number, its pictures this much
+/// more. A layer holding both shows twice, as in the original (the same colour: one row Image,
+/// one row for the lines), each row with its own settings (the person asked).
+pub const IMAGE_ROW: usize = 1 << 20;
+
+/// The layer a Tagli / Livelli row belongs to.
+pub fn row_layer(row: usize) -> usize {
+    row % IMAGE_ROW
+}
+
+/// Whether a Tagli / Livelli row is a layer's pictures.
+pub fn row_is_image(row: usize) -> bool {
+    row >= IMAGE_ROW
+}
+
 /// T1 and T2: drawn but never cut. Layers past the palette (test cells) are cut.
 pub fn is_tool_layer(i: usize) -> bool {
     (CUT_LAYER_COUNT..LAYER_COUNT).contains(&i)
@@ -649,6 +664,187 @@ pub struct Shape {
     /// the start-point tool's ⇧+click: cut the outline the other way round
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reversed: bool,
+    /// "Applica maschera all'immagine": this shape masks the picture with this id. It isn't cut;
+    /// it is drawn dashed and can be selected by its outline and moved on its own, the picture
+    /// staying where it is (the person asked). Moving the picture slides it under the mask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_of: Option<u64>,
+    /// A picture's own mask after "Ritaglia immagine e separa maschera": closed outlines in the
+    /// picture's coordinates, so it moves with the picture. Only the part inside is shown and
+    /// engraved; the rest is empty (not white).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<ImageMask>,
+    /// A picture's own adjustments (Proprietà forma, Regola immagine; reference pictures 36, 39):
+    /// used when it is shown and engraved, its pixels stay as imported.
+    #[serde(default, skip_serializing_if = "ImageAdjust::is_identity")]
+    pub adjust: ImageAdjust,
+    /// "Scala di potenza" (%): the picture is engraved at this share of its layer's power.
+    #[serde(default = "full_power", skip_serializing_if = "is_full_power")]
+    pub power_scale: f64,
+    /// "Priorità ordine taglio": within its row, shapes are cut in groups of equal priority,
+    /// lowest first (the order inside a group is still optimised).
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
+}
+
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
+}
+
+fn full_power() -> f64 {
+    100.0
+}
+
+fn is_full_power(v: &f64) -> bool {
+    (*v - 100.0).abs() < 1e-9
+}
+
+/// Gamma, Contrasto, Luminosità, Ottimizza Raggio / Quantità (unsharp mask) and Ottimizza
+/// rimozione disturbi (a median filter of that radius), as the original's image properties.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct ImageAdjust {
+    pub brightness: f64,
+    pub contrast: f64,
+    pub gamma: f64,
+    pub sharpen_radius: u32,
+    pub sharpen_amount: f64,
+    pub denoise: u32,
+}
+
+impl Default for ImageAdjust {
+    fn default() -> Self {
+        ImageAdjust { brightness: 0.0, contrast: 0.0, gamma: 1.0, sharpen_radius: 0, sharpen_amount: 0.0, denoise: 0 }
+    }
+}
+
+impl ImageAdjust {
+    pub fn is_identity(&self) -> bool {
+        self.brightness == 0.0 && self.contrast == 0.0 && (self.gamma - 1.0).abs() < 1e-9 && (self.sharpen_radius == 0 || self.sharpen_amount == 0.0) && self.denoise == 0
+    }
+
+    /// The `w` × `h` grey pixels with these settings: noise removed first, then brightness,
+    /// contrast and gamma, then sharpened.
+    pub fn apply(&self, w: usize, h: usize, gray: &[u8]) -> Vec<u8> {
+        let mut px = gray.to_vec();
+        if w == 0 || h == 0 || px.len() < w * h {
+            return px;
+        }
+        if self.denoise > 0 {
+            let r = self.denoise.min(5) as isize;
+            let src = px.clone();
+            let mut win: Vec<u8> = Vec::with_capacity(((2 * r + 1) * (2 * r + 1)) as usize);
+            for y in 0..h as isize {
+                for x in 0..w as isize {
+                    win.clear();
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            let (xx, yy) = ((x + dx).clamp(0, w as isize - 1), (y + dy).clamp(0, h as isize - 1));
+                            win.push(src[yy as usize * w + xx as usize]);
+                        }
+                    }
+                    win.sort_unstable();
+                    px[y as usize * w + x as usize] = win[win.len() / 2];
+                }
+            }
+        }
+        // the same curve as Regola immagine: brightness, then contrast about the middle, then gamma
+        let (b, c, g) = (self.brightness, self.contrast, self.gamma.max(0.01));
+        let k = (259.0 * (c * 2.55 + 255.0)) / (255.0 * (259.0 - c * 2.55));
+        let lut: Vec<u8> = (0..256)
+            .map(|v| {
+                let x = v as f64 + b * 2.55;
+                let x = k * (x - 128.0) + 128.0;
+                ((x.clamp(0.0, 255.0) / 255.0).powf(1.0 / g) * 255.0).round().clamp(0.0, 255.0) as u8
+            })
+            .collect();
+        for v in px.iter_mut() {
+            *v = lut[*v as usize];
+        }
+        if self.sharpen_radius > 0 && self.sharpen_amount != 0.0 {
+            // unsharp mask: the difference from a box blur of that radius, times the amount
+            let r = self.sharpen_radius.min(20) as usize;
+            let blur = box_blur(&px, w, h, r);
+            let a = self.sharpen_amount / 100.0;
+            for (v, bl) in px.iter_mut().zip(blur) {
+                *v = (*v as f64 + a * (*v as f64 - bl)).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        px
+    }
+}
+
+/// Mean of the (2r+1)² square around each pixel (edges clamped), by a summed-area table.
+fn box_blur(px: &[u8], w: usize, h: usize, r: usize) -> Vec<f64> {
+    let mut sat = vec![0u64; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0u64;
+        for x in 0..w {
+            row += px[y * w + x] as u64;
+            sat[(y + 1) * (w + 1) + x + 1] = sat[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+            let s = sat[y1 * (w + 1) + x1] + sat[y0 * (w + 1) + x0] - sat[y0 * (w + 1) + x1] - sat[y1 * (w + 1) + x0];
+            out[y * w + x] = s as f64 / ((y1 - y0) * (x1 - x0)) as f64;
+        }
+    }
+    out
+}
+
+/// A mask kept by the picture itself: closed outlines in the picture's own coordinates and the
+/// layer the mask shapes were on.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImageMask {
+    pub rings: Vec<Polyline>,
+    pub layer: usize,
+}
+
+/// The page area inside a mask's closed outlines as quads (trapezoids between horizontal lines,
+/// even-odd), each [bottom-left, bottom-right, top-right, top-left]: drawn as a mesh, they show
+/// only the masked part of a picture.
+pub fn mask_quads(rings: &[Polyline]) -> Vec<[P2; 4]> {
+    let edges: Vec<(P2, P2)> = rings
+        .iter()
+        .filter(|r| r.closed && r.pts.len() >= 3)
+        .flat_map(|r| (0..r.pts.len()).map(move |i| (r.pts[i], r.pts[(i + 1) % r.pts.len()])))
+        .filter(|(a, b)| a[1] != b[1])
+        .collect();
+    let mut ys: Vec<f64> = edges.iter().flat_map(|(a, b)| [a[1], b[1]]).collect();
+    ys.sort_by(|a, b| a.total_cmp(b));
+    ys.dedup();
+    let x_at = |(a, b): &(P2, P2), y: f64| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+    let mut out = Vec::new();
+    for w in ys.windows(2) {
+        let (y0, y1) = (w[0], w[1]);
+        let ym = (y0 + y1) / 2.0;
+        let mut cross: Vec<(f64, f64, f64)> = edges.iter().filter(|(a, b)| a[1].min(b[1]) < ym && a[1].max(b[1]) > ym).map(|e| (x_at(e, ym), x_at(e, y0), x_at(e, y1))).collect();
+        cross.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for p in cross.chunks_exact(2) {
+            out.push([[p[0].1, y0], [p[1].1, y0], [p[1].2, y1], [p[0].2, y1]]);
+        }
+    }
+    out
+}
+
+/// The x ranges inside a mask's closed outlines along the horizontal line at `y` (even-odd).
+pub fn mask_spans(rings: &[Polyline], y: f64) -> Vec<(f64, f64)> {
+    let mut xs: Vec<f64> = Vec::new();
+    for r in rings.iter().filter(|r| r.closed && r.pts.len() >= 3) {
+        let n = r.pts.len();
+        for i in 0..n {
+            let (a, b) = (r.pts[i], r.pts[(i + 1) % n]);
+            if (a[1] > y) != (b[1] > y) {
+                xs.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+            }
+        }
+    }
+    xs.sort_by(|a, b| a.total_cmp(b));
+    xs.chunks_exact(2).map(|p| (p[0], p[1])).collect()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -814,7 +1010,7 @@ impl Geometry {
 
 impl Shape {
     pub fn new(id: u64, geom: Geometry, layer: usize, x: f64, y: f64) -> Self {
-        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false, start: None, reversed: false }
+        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false, start: None, reversed: false, mask_of: None, mask: None, adjust: ImageAdjust::default(), power_scale: 100.0, priority: 0 }
     }
 
     /// World positions of the manual tabs.
@@ -854,6 +1050,15 @@ impl Shape {
             }
         }
         best
+    }
+
+    /// A picture's pixels as shown and engraved: with its own adjustments, if any.
+    pub fn shown_gray(&self) -> std::borrow::Cow<'_, [u8]> {
+        match &self.geom {
+            Geometry::Image { px_w, px_h, gray, .. } if !self.adjust.is_identity() => std::borrow::Cow::Owned(self.adjust.apply(*px_w as usize, *px_h as usize, gray)),
+            Geometry::Image { gray, .. } => std::borrow::Cow::Borrowed(gray),
+            _ => std::borrow::Cow::Borrowed(&[]),
+        }
     }
 
     pub fn to_world(&self, p: P2) -> P2 {
@@ -991,6 +1196,10 @@ pub struct Document {
     pub pages: Vec<crate::pages::Page>,
     #[serde(default)]
     pub page: usize,
+    /// The pictures' settings of layers that also hold vectors (their Image row in Tagli /
+    /// Livelli). A layer with only pictures keeps them in `layers`, as before.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_layers: std::collections::BTreeMap<usize, CutSetting>,
 }
 
 /// What a project remembers of the Laser panel; None = not saved with it.
@@ -1015,7 +1224,7 @@ impl Default for Document {
                 c
             })
             .collect();
-        Document { shapes: Vec::new(), layers, layer_order: Vec::new(), next_id: 1, device: Device::default(), job_state: SavedJobState::default(), vars: Default::default(), notes: String::new(), show_notes_on_open: false, pages: Vec::new(), page: 0 }
+        Document { shapes: Vec::new(), layers, layer_order: Vec::new(), next_id: 1, device: Device::default(), job_state: SavedJobState::default(), vars: Default::default(), notes: String::new(), show_notes_on_open: false, pages: Vec::new(), page: 0, image_layers: Default::default() }
     }
 }
 
@@ -1042,11 +1251,11 @@ impl Document {
         }
     }
 
-    /// Pictures, vectors, or both, for the shapes currently on this layer.
+    /// Pictures, vectors, or both, for the shapes on this layer on any page.
     pub fn layer_art(&self, layer: usize) -> LayerArt {
         let mut image = false;
         let mut vector = false;
-        for s in &self.shapes {
+        for s in self.all_shapes() {
             if s.layer != layer {
                 continue;
             }
@@ -1067,13 +1276,106 @@ impl Document {
         }
     }
 
-    /// Keep an image layer on Image, and take Image away from a vector layer.
+    /// The settings a layer's pictures use: their own when the layer also holds vectors, else
+    /// the layer's.
+    pub fn image_cut(&self, layer: usize) -> &CutSetting {
+        self.image_layers.get(&layer).unwrap_or(&self.layers[layer])
+    }
+
+    /// A Tagli / Livelli row's settings.
+    pub fn row_cut(&self, row: usize) -> &CutSetting {
+        let l = row_layer(row);
+        if row_is_image(row) { self.image_cut(l) } else { &self.layers[l] }
+    }
+
+    pub fn row_cut_mut(&mut self, row: usize) -> &mut CutSetting {
+        let l = row_layer(row);
+        if row_is_image(row) && self.image_layers.contains_key(&l) {
+            self.image_layers.get_mut(&l).unwrap()
+        } else {
+            &mut self.layers[l]
+        }
+    }
+
+    /// The Tagli / Livelli row a shape belongs to.
+    pub fn row_of(&self, s: &Shape) -> usize {
+        if matches!(s.geom, Geometry::Image { .. }) { IMAGE_ROW + s.layer } else { s.layer }
+    }
+
+    /// The settings a shape is cut or engraved with.
+    pub fn cut_of(&self, s: &Shape) -> &CutSetting {
+        self.row_cut(self.row_of(s))
+    }
+
+    /// What a row holds: a picture row only pictures, a layer's line row only its vectors.
+    pub fn row_art(&self, row: usize) -> LayerArt {
+        if row_is_image(row) {
+            return LayerArt::Image;
+        }
+        match self.layer_art(row_layer(row)) {
+            LayerArt::Mixed => LayerArt::Vector,
+            a => a,
+        }
+    }
+
+    /// The rows of Tagli / Livelli in cut order: a layer with pictures and vectors gives two,
+    /// its pictures first (engraved before the lines are cut).
+    pub fn cut_rows(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for l in self.used_layers() {
+            match self.layer_art(l) {
+                LayerArt::Image => out.push(IMAGE_ROW + l),
+                LayerArt::Mixed => out.extend([IMAGE_ROW + l, l]),
+                _ => out.push(l),
+            }
+        }
+        out
+    }
+
+    /// Keep an image layer on Image, and take Image away from a vector layer. A layer that gets
+    /// vectors beside its pictures is split: the pictures keep its Image settings in their own
+    /// row, the vectors get a Line row of the same colour.
     /// Returns whether the stored mode changed.
     pub fn lock_cut_mode(&mut self, layer: usize) -> bool {
         if layer >= self.layers.len() {
             return false;
         }
-        let mode = self.layer_art(layer).clamp(self.layers[layer].mode);
+        let art = self.layer_art(layer);
+        if art == LayerArt::Mixed {
+            let mut changed = false;
+            if !self.image_layers.contains_key(&layer) {
+                let mut img = self.layers[layer].clone();
+                if img.mode == CutMode::Image {
+                    // the layer's settings were the pictures': the lines start from the defaults
+                    let name = self.layers[layer].name.clone();
+                    self.layers[layer] = CutSetting { name, ..CutSetting::default() };
+                } else {
+                    img.mode = CutMode::Image;
+                }
+                self.image_layers.insert(layer, img);
+                changed = true;
+            }
+            if let Some(img) = self.image_layers.get_mut(&layer)
+                && img.mode != CutMode::Image
+            {
+                img.mode = CutMode::Image;
+                changed = true;
+            }
+            let m = LayerArt::Vector.clamp(self.layers[layer].mode);
+            if m != self.layers[layer].mode {
+                self.layers[layer].mode = m;
+                changed = true;
+            }
+            return changed;
+        }
+        if art == LayerArt::Image
+            && let Some(img) = self.image_layers.get_mut(&layer)
+        {
+            let changed = img.mode != CutMode::Image;
+            img.mode = CutMode::Image;
+            return changed;
+        }
+        let mode = art.clamp(self.layers[layer].mode);
         if mode == self.layers[layer].mode {
             return false;
         }
@@ -1081,20 +1383,44 @@ impl Document {
         true
     }
 
-    /// Layers in cut order that have at least one shape.
+    /// Every shape of the project: the page shown and the other pages (whose own list is empty
+    /// for the page shown, so nothing is counted twice).
+    pub fn all_shapes(&self) -> impl Iterator<Item = &Shape> {
+        self.shapes.iter().chain(self.pages.iter().flat_map(|p| p.shapes.iter()))
+    }
+
+    /// Layers in cut order that have at least one shape on any page: the layers are the
+    /// project's, so Tagli / Livelli lists the same rows on every page (the person asked).
     pub fn used_layers(&self) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
         for &l in &self.layer_order {
-            if self.shapes.iter().any(|s| s.layer == l) && !out.contains(&l) {
+            if self.all_shapes().any(|s| s.layer == l) && !out.contains(&l) {
                 out.push(l);
             }
         }
-        for s in &self.shapes {
+        for s in self.all_shapes() {
             if !out.contains(&s.layer) {
                 out.push(s.layer);
             }
         }
         out
+    }
+
+    /// A shape masking a picture that is still in the drawing (not cut, drawn dashed). A mask whose
+    /// picture was deleted is an ordinary shape again.
+    pub fn is_live_mask(&self, s: &Shape) -> bool {
+        s.mask_of.is_some_and(|id| self.shapes.iter().any(|p| p.id == id && matches!(p.geom, Geometry::Image { .. })))
+    }
+
+    /// The closed page outlines a picture is masked with: its mask shapes, or else its own mask.
+    pub fn image_mask(&self, id: u64) -> Option<Vec<Polyline>> {
+        let linked: Vec<Polyline> = self.shapes.iter().filter(|s| s.mask_of == Some(id)).flat_map(|s| s.world_paths()).filter(|p| p.closed).collect();
+        if !linked.is_empty() {
+            return Some(linked);
+        }
+        let s = self.find(id)?;
+        let m = s.mask.as_ref()?;
+        Some(m.rings.iter().map(|r| Polyline { pts: r.pts.iter().map(|p| s.to_world(*p)).collect(), closed: r.closed }).collect())
     }
 
     pub fn find(&self, id: u64) -> Option<&Shape> {

@@ -130,6 +130,21 @@ pub(crate) fn rotate_handle_pos(corner: Pos2, mid: Pos2) -> Pos2 {
     corner + vec2(d.x.signum(), d.y.signum()) * ROTATE_HANDLE_OFFSET_PX
 }
 
+/// Start turning the selection when `p0` is on one of its rotate arrows; true when it was.
+fn grab_rotate_arrow(app: &mut RayEtch, sel_box: &BBox, xf: &Xf, p0: P2, frame: u64) -> bool {
+    let pivot = sel_box.center();
+    let mid = xf.to_screen(pivot);
+    for hp in handle_points(sel_box).iter().step_by(2) {
+        if (rotate_handle_pos(xf.to_screen(*hp), mid) - xf.to_screen(p0)).length() < ROTATE_GRAB_PX {
+            app.checkpoint(frame);
+            let start = (p0[1] - pivot[1]).atan2(p0[0] - pivot[0]);
+            app.drag = Drag::Rotate { orig: app.movable_shapes(), pivot, start, deg: 0.0 };
+            return true;
+        }
+    }
+    false
+}
+
 /// Degrees shown as -180..180 (0x10077793c..0x100777960).
 fn wrap_degrees(d: f64) -> f64 {
     let d = if d <= -180.0 { d + 360.0 } else { d };
@@ -172,7 +187,7 @@ fn handle_points(b: &BBox) -> [P2; 8] {
 /// Top-most shape under a point: outlines first, then the smallest closed shape containing it.
 pub fn hit_test(app: &RayEtch, p: P2, tol: f64) -> Option<u64> {
     for s in app.doc.shapes.iter().rev() {
-        if !app.doc.layers[s.layer].show {
+        if !app.doc.cut_of(s).show {
             continue;
         }
         let b = s.bbox();
@@ -196,7 +211,10 @@ pub fn hit_test(app: &RayEtch, p: P2, tol: f64) -> Option<u64> {
     }
     let mut best: Option<(u64, f64)> = None;
     for s in app.doc.shapes.iter().rev() {
-        if !app.doc.layers[s.layer].show {
+        if !app.doc.cut_of(s).show {
+            continue;
+        }
+        if app.doc.is_live_mask(s) {
             continue;
         }
         let b = s.bbox();
@@ -261,13 +279,15 @@ pub fn finish_line(app: &mut RayEtch, closed: bool) {
     }
 }
 
-/// The key that holds a dragged shape to a 1:1 box: only Option (Alt), as the person asked
-/// (the original keeps the box square with the larger side, BasicShapeTool::Update 0x10075694c).
+/// The key that keeps proportions while resizing a selection by a corner, and holds a dragged
+/// shape to a 1:1 box (the original keeps the box square with the larger side,
+/// BasicShapeTool::Update 0x10075694c). On macOS it is Option, as the person asked. On Windows
+/// and Linux it is Shift: there Alt alone opens the window's menu (the person saw it on Windows).
 /// Bounds sides at or below this many mm are not scaled (0x38d1b717 = 0.0001, 0x100777f0c).
 pub const MIN_SCALE_SIDE: f64 = 0.0001;
 
 pub fn square_held(m: &egui::Modifiers) -> bool {
-    m.alt
+    if cfg!(target_os = "macos") { m.alt } else { m.shift }
 }
 
 /// The far corner of a dragged box; with `square` both sides take the larger one,
@@ -481,37 +501,116 @@ pub fn segments(pts: &[Pos2], stroke: Stroke) -> Vec<egui::Shape> {
 /// What a picture's texture was made from: its pixels' size and its size on the page, so a
 /// picture changed in place gets a new texture. The workspace shows the picture as it is (the
 /// person's choice); the Anteprima shows it as it will be engraved.
-fn picture_key(s: &Shape) -> u64 {
+fn picture_key(s: &Shape, masked: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     if let Geometry::Image { w, h: hh, px_w, px_h, .. } = &s.geom {
-        (w.to_bits(), hh.to_bits(), px_w, px_h).hash(&mut h);
+        (w.to_bits(), hh.to_bits(), px_w, px_h, masked).hash(&mut h);
+        let a = &s.adjust;
+        (a.brightness.to_bits(), a.contrast.to_bits(), a.gamma.to_bits(), a.sharpen_radius, a.sharpen_amount.to_bits(), a.denoise).hash(&mut h);
     }
     h.finish()
 }
 
+/// How visible the hidden part of a masked picture is while it's selected, so it can be placed
+/// under its mask (RayEtch's own).
+const MASKED_GHOST_ALPHA: f32 = 0.18;
+
 fn draw_image(app: &mut RayEtch, ctx: &egui::Context, painter: &egui::Painter, xf: &Xf, index: usize, alpha: u8) {
     let s = &app.doc.shapes[index];
-    let Geometry::Image { w, h, px_w, px_h, gray } = &s.geom else { return };
-    let key = picture_key(s);
+    let Geometry::Image { w, h, px_w, px_h, .. } = &s.geom else { return };
+    let mask = app.doc.image_mask(s.id);
+    let key = picture_key(s, mask.is_some());
     if app.texture_keys.get(&s.id) != Some(&key) {
         app.textures.remove(&s.id);
     }
+    // a masked picture's texture has a clear one-pixel border: the mask's quads reach past the
+    // picture's edges, and what lies off the picture samples that border and stays empty
+    let border = usize::from(mask.is_some());
     let tex = app.textures.entry(s.id).or_insert_with(|| {
         app.texture_keys.insert(s.id, key);
-        let img = egui::ColorImage::from_gray([*px_w as usize, *px_h as usize], gray);
-        ctx.load_texture(format!("img{}", s.id), img, egui::TextureOptions::LINEAR)
+        let (pw, ph) = (*px_w as usize, *px_h as usize);
+        let gray = s.shown_gray();
+        let img = if border == 0 {
+            egui::ColorImage::from_gray([pw, ph], &gray)
+        } else {
+            let (bw, bh) = (pw + 2, ph + 2);
+            let mut px = vec![Color32::TRANSPARENT; bw * bh];
+            for r in 0..ph {
+                for c in 0..pw {
+                    let g = gray[r * pw + c];
+                    px[(r + 1) * bw + c + 1] = Color32::from_gray(g);
+                }
+            }
+            egui::ColorImage::new([bw, bh], px)
+        };
+        // mipmaps: a large picture shown small stays smooth instead of grainy
+        ctx.load_texture(format!("img{}", s.id), img, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR })
     });
+    let tex_id = tex.id();
+    let (tw, th) = (*px_w as f32 + 2.0 * border as f32, *px_h as f32 + 2.0 * border as f32);
+    // a page point's place in the texture
+    let uv_of = |p: P2| {
+        let l = s.to_local(p);
+        let u = (l[0] / w + 0.5) * *px_w as f64 + border as f64;
+        let v = (0.5 - l[1] / h) * *px_h as f64 + border as f64;
+        pos2(u as f32 / tw, v as f32 / th)
+    };
     let hw = w / 2.0;
     let hh = h / 2.0;
     let corners = [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]];
-    let uvs = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
-    let mut mesh = egui::Mesh::with_texture(tex.id());
-    for (c, uv) in corners.iter().zip(uvs) {
-        mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(s.to_world(*c)), uv, color: Color32::from_white_alpha(alpha) });
+    let whole = |a: u8| {
+        let mut mesh = egui::Mesh::with_texture(tex_id);
+        for c in corners.iter() {
+            let p = s.to_world(*c);
+            mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(p), uv: uv_of(p), color: Color32::from_white_alpha(a) });
+        }
+        mesh.indices.extend([0u32, 1, 2, 0, 2, 3]);
+        egui::Shape::mesh(mesh)
+    };
+    let Some(mask) = mask else {
+        painter.add(whole(alpha));
+        return;
+    };
+    // selected: the hidden part faintly, so it can be placed under the mask
+    if app.selection.contains(&s.id) {
+        painter.add(whole((alpha as f32 * MASKED_GHOST_ALPHA) as u8));
     }
-    mesh.indices.extend([0u32, 1, 2, 0, 2, 3]);
+    // only what lies inside the mask; the mask's quads are kept until it changes
+    let cache = egui::Id::unique(("image_mask_quads", s.id));
+    let mkey = {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        for p in mask.iter().flat_map(|r| r.pts.iter()) {
+            (p[0].to_bits(), p[1].to_bits()).hash(&mut hs);
+        }
+        hs.finish()
+    };
+    let quads = match ctx.data(|d| d.get_temp::<(u64, std::sync::Arc<Vec<[P2; 4]>>)>(cache)) {
+        Some((k, q)) if k == mkey => q,
+        _ => {
+            let q = std::sync::Arc::new(crate::model::mask_quads(&mask));
+            ctx.data_mut(|d| d.insert_temp(cache, (mkey, q.clone())));
+            q
+        }
+    };
+    let mut mesh = egui::Mesh::with_texture(tex_id);
+    for q in quads.iter() {
+        let base = mesh.vertices.len() as u32;
+        for p in q {
+            mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(*p), uv: uv_of(*p), color: Color32::from_white_alpha(alpha) });
+        }
+        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
     painter.add(egui::Shape::mesh(mesh));
+    // a mask the picture keeps itself: its outline while the picture is selected (mask shapes
+    // are drawn with the other shapes)
+    if app.selection.contains(&s.id) && s.mask.is_some() && !app.doc.shapes.iter().any(|m| m.mask_of == Some(s.id)) {
+        let st = Stroke::new(1.0, crate::theme::ACCENT);
+        for r in &mask {
+            draw_polyline(painter, xf, r, st, true);
+        }
+    }
 }
 
 pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
@@ -574,28 +673,35 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         (cursor, press)
     };
     app.cursor_world = cursor;
+    // the right-click menu (not while a line is being drawn: there a right click ends the line);
+    // right-clicking a shape that isn't selected selects it (and its group) first
+    if !(app.tool == Tool::Line && !app.line_pts.is_empty()) {
+        if resp.secondary_clicked()
+            && let Some(p) = cursor
+            && let Some(id) = hit_test(app, p, tol)
+            && !app.selection.contains(&id)
+        {
+            let mut sel = Vec::new();
+            app.expand_into(&[id], &mut sel);
+            app.selection = sel;
+        }
+        crate::ctxmenu::canvas_menu(app, &resp);
+    }
     let sel_box = app.doc.bbox_of(&app.selection);
     match app.tool {
         Tool::Select => {
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(p0) = press {
                     let mut started = false;
-                    // Shift turns the corner handles into rotate arrows (as the person asked)
-                    if sel_box.is_valid() && mods.shift && app.edit_switches[2] {
-                        let pivot = sel_box.center();
-                        let mid = xf.to_screen(pivot);
-                        for hp in handle_points(&sel_box).iter().step_by(2) {
-                            if (rotate_handle_pos(xf.to_screen(*hp), mid) - xf.to_screen(p0)).length() < ROTATE_GRAB_PX {
-                                app.checkpoint(frame);
-                                let start = (p0[1] - pivot[1]).atan2(p0[0] - pivot[0]);
-                                app.drag = Drag::Rotate { orig: app.movable_shapes(), pivot, start, deg: 0.0 };
-                                started = true;
-                                break;
-                            }
-                        }
+                    // the curved arrows just outside the corners turn the selection freely; they
+                    // show all the time, as in the original (reference pictures 35, 40, 45), and
+                    // with Shift held on macOS they take the corners' place (as the person asked)
+                    let arrows = sel_box.is_valid() && app.edit_switches[2];
+                    if arrows && mods.shift && cfg!(target_os = "macos") {
+                        started = grab_rotate_arrow(app, &sel_box, &xf, p0, frame);
                     }
                     // while Shift shows the rotate arrows, corners don't resize
-                    if sel_box.is_valid() && !started && !mods.shift && app.edit_switches[1] {
+                    if sel_box.is_valid() && !started && (!mods.shift || !cfg!(target_os = "macos")) && app.edit_switches[1] {
                         for (i, hp) in handle_points(&sel_box).iter().enumerate() {
                             let sp = xf.to_screen(*hp);
                             let pp = xf.to_screen(p0);
@@ -606,6 +712,10 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                                 break;
                             }
                         }
+                    }
+                    // the squares come first; just outside them, the arrows
+                    if arrows && !started {
+                        started = grab_rotate_arrow(app, &sel_box, &xf, p0, frame);
                     }
                     if !started {
                         let inside_sel = sel_box.is_valid() && p0[0] >= sel_box.min[0] && p0[0] <= sel_box.max[0] && p0[1] >= sel_box.min[1] && p0[1] <= sel_box.max[1];
@@ -715,10 +825,10 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                             let mut fx = if handle == 1 || handle == 5 { 1.0 } else { factor(cur[0], hp[handle][0], anchor[0]) };
                             let mut fy = if handle == 3 || handle == 7 { 1.0 } else { factor(cur[1], hp[handle][1], anchor[1]) };
                             let corner = handle % 2 == 0;
-                            // proportional only while Option (Alt) is held, as the person asked
+                            // proportional only while Option (macOS) / Shift (Windows, Linux) is held
                             // a text with "Distorsione" off keeps its proportions (letters never stretch)
                             let keep_text = orig.iter().any(|o| matches!(&o.geom, Geometry::Text { style, .. } if !style.distort));
-                            if (corner && mods.alt) || keep_text {
+                            if (corner && square_held(&mods)) || keep_text {
                                 let f = if !corner { if handle == 1 || handle == 5 { fy } else { fx } } else { fx.max(fy) };
                                 fx = f;
                                 fy = f;
@@ -746,7 +856,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                             .doc
                             .shapes
                             .iter()
-                            .filter(|s| app.doc.layers[s.layer].show)
+                            .filter(|s| app.doc.cut_of(s).show)
                             .filter(|s| if crossing { r.intersects(&s.bbox()) } else { r.contains(&s.bbox()) })
                             .map(|s| s.id)
                             .collect();
@@ -788,7 +898,11 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                     // "Fare doppio clic sulla selezione per visualizzare la finestra di dialogo
                     // Modifica testo"
                     // a bar code opens its window (SelectionTool::DoubleClick → on_actionEdit_BarCode_triggered)
-                    if crate::barcode::edit(app, app.selection[0]) {
+                    let is_image = app.doc.shapes.iter().any(|s| s.id == app.selection[0] && matches!(s.geom, Geometry::Image { .. }));
+                    if is_image {
+                        // a picture opens Regola immagine (the person asked, as in the original)
+                        app.open_adjust();
+                    } else if crate::barcode::edit(app, app.selection[0]) {
                     } else {
                         // a text is edited where it is: with "Fare doppio clic… finestra Modifica testo"
                         // in its window, otherwise in the toolbar's Testo box (the original edits it
@@ -876,7 +990,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
             // the piece under the pointer, unsnapped; Ctrl/Cmd: no joining; Shift: to the selected layer
             let raw = hover.map(|h| xf.to_world(h));
             let doc = &app.doc;
-            let hit = raw.and_then(|p| crate::trim::find(&doc.shapes, |s| doc.layers.get(s.layer).is_some_and(|l| l.show), p, tol));
+            let hit = raw.and_then(|p| crate::trim::find(&doc.shapes, |s| doc.cut_of(s).show, p, tol));
             if let Some(h) = &hit {
                 let col = if h.grouped { Color32::from_rgb(160, 160, 160) } else { Color32::from_rgb(255, 60, 200) };
                 let pts: Vec<Pos2> = h.piece.iter().map(|p| xf.to_screen(*p)).collect();
@@ -1101,7 +1215,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     // pictures are drawn in place: copying the shapes would copy every picture's pixels each frame
     for i in 0..app.doc.shapes.len() {
         let s = &app.doc.shapes[i];
-        if app.doc.layers[s.layer].show && matches!(s.geom, Geometry::Image { .. }) {
+        if app.doc.cut_of(s).show && matches!(s.geom, Geometry::Image { .. }) {
             // a picture's outline only shows while it is selected
             let outline = app.selection.contains(&s.id).then(|| (s.world_paths(), display_color(s.layer)));
             draw_image(app, &ctx, &painter, &xf, i, 255);
@@ -1127,6 +1241,14 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         let stroke = Stroke::new(if selected { 1.5 } else { 1.0 } * thin * thick, col);
         let paths = s.world_paths();
         if matches!(s.geom, Geometry::Image { .. }) && !selected {
+            continue;
+        }
+        // a picture's mask: dashed in the accent colour, thicker while selected
+        if app.doc.is_live_mask(s) {
+            let st = Stroke::new(if selected { 2.0 } else { 1.2 } * thin, crate::theme::ACCENT);
+            for pl in &paths {
+                draw_polyline(&painter, &xf, pl, st, true);
+            }
             continue;
         }
         // "Rendering riempito": closed shapes drawn filled with their layer's colour
@@ -1175,17 +1297,28 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     if sel_box.is_valid() && app.tool == Tool::Select {
         let r = Rect::from_two_pos(xf.to_screen(sel_box.min), xf.to_screen(sel_box.max)).expand(2.0);
         painter.extend(egui::Shape::dashed_line(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], Stroke::new(1.0, crate::theme::ACCENT), 3.0, 3.0));
-        let rotating = matches!(app.drag, Drag::Rotate { .. }) || (mods.shift && matches!(app.drag, Drag::None));
+        let rotating = matches!(app.drag, Drag::Rotate { .. }) || (mods.shift && cfg!(target_os = "macos") && matches!(app.drag, Drag::None));
         let mid = r.center();
+        let mut on_arrow = false;
         for (i, hp) in handle_points(&sel_box).into_iter().enumerate() {
             let c = xf.to_screen(hp);
+            // the rotate arrows outside the corners, always (as the original shows them)
+            if i % 2 == 0 && app.edit_switches[2] {
+                let at = rotate_handle_pos(c, mid);
+                draw_rotate_arrow(&painter, c, at);
+                on_arrow |= hover.is_some_and(|h| (h - at).length() < ROTATE_GRAB_PX && (h - c).length() >= handle_px(app).max(7.0));
+            }
             if rotating && i % 2 == 0 {
-                draw_rotate_arrow(&painter, c, rotate_handle_pos(c, mid));
                 continue;
             }
             let hr = Rect::from_center_size(c, Vec2::splat(handle_px(app)));
             painter.rect_filled(hr, 1.0, crate::theme::ACCENT);
             painter.rect_stroke(hr, 1.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+        }
+        // on an arrow: say how to turn freely
+        if on_arrow && matches!(app.drag, Drag::None) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            app.status = crate::i18n::tr("Trascina la freccia per ruotare liberamente intorno al centro").into();
         }
         let c = xf.to_screen(sel_box.center());
         painter.line_segment([c - vec2(4.0, 0.0), c + vec2(4.0, 0.0)], Stroke::new(1.0, Color32::LIGHT_GRAY));
@@ -1216,7 +1349,13 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
             let square = square_held(&mods) || app.tool == Tool::Barcode;
             let (wa, wb) = drag_box(*start, cur, square, mods.command);
             let (a, b) = (xf.to_screen(wa), xf.to_screen(wb));
-            let hint = if square { crate::i18n::tr("Rapporto 1:1") } else { crate::i18n::tr("Option: rapporto 1:1 · Cmd: dal centro") };
+            let hint = if square {
+                crate::i18n::tr("Rapporto 1:1")
+            } else if cfg!(target_os = "macos") {
+                crate::i18n::tr("Option: rapporto 1:1 · Cmd: dal centro")
+            } else {
+                crate::i18n::tr("Maiusc: rapporto 1:1 · Ctrl: dal centro")
+            };
             painter.text(b + vec2(14.0, 14.0), egui::Align2::LEFT_TOP, hint, egui::FontId::proportional(11.0), crate::theme::p().text_dim);
             match app.tool {
                 Tool::Rect | Tool::Barcode => {
@@ -1381,7 +1520,10 @@ mod square_tests {
     #[test]
     fn option_holds_one_to_one() {
         let alt = egui::Modifiers { alt: true, ..Default::default() };
-        assert!(square_held(&alt));
+        let shift = egui::Modifiers { shift: true, ..Default::default() };
+        // Option on macOS; Shift on Windows and Linux, where Alt opens the window's menu
+        assert_eq!(square_held(&alt), cfg!(target_os = "macos"));
+        assert_eq!(square_held(&shift), !cfg!(target_os = "macos"));
         assert!(!square_held(&egui::Modifiers::default()));
         assert!(!square_held(&egui::Modifiers { command: true, ctrl: true, ..Default::default() }));
         assert_eq!(constrain_corner([0.0, 0.0], [30.0, 10.0], true), [30.0, 30.0]);

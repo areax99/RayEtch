@@ -25,10 +25,10 @@ pub enum EditDialog {
     ConfirmDuplicates { ids: Vec<u64> },
     /// "Seleziona cerchi" (CircleSelector: "Select circles, optionally by size")
     Circles { by_size: bool, min: f64, max: f64 },
-    /// Opzioni immagine > Traccia immagine (TraceImageDialog)
-    Trace { image: u64, threshold: u8, ignore: usize },
-    /// Opzioni immagine > Regola immagine (AdjustImageDialog: Brightness, Contrast, Gamma)
-    Adjust { image: u64, orig: Vec<u8>, brightness: f64, contrast: f64, gamma: f64 },
+    /// Opzioni immagine > Traccia immagine (TraceImageDialog; reference pictures 43, 44)
+    Trace(Box<crate::tracewin::TraceWin>),
+    /// Opzioni immagine > Regola immagine (AdjustImageDialog; reference pictures 41, 42)
+    Adjust(Box<crate::adjustwin::AdjustWin>),
 }
 
 fn is_image(s: &Shape) -> bool {
@@ -154,12 +154,12 @@ impl RayEtch {
     }
 
     fn visible(&self, s: &Shape) -> bool {
-        self.doc.layers.get(s.layer).is_some_and(|l| l.show)
+        s.layer < self.doc.layers.len() && self.doc.cut_of(s).show
     }
 
     /// The layer picked in the layer list, else the drawing layer.
     pub fn picked_layer(&self) -> usize {
-        self.selected_row.unwrap_or(self.current_layer)
+        self.selected_row.map(crate::model::row_layer).unwrap_or(self.current_layer)
     }
 
     /// "Inverti selezione" (on_actionInvert_Selection_triggered 0x100c68480): every visible
@@ -521,7 +521,7 @@ impl RayEtch {
         self.status = trf("Cerchi selezionati: {}", &[&self.selection.len()]);
     }
 
-    fn selected_image(&self) -> Option<u64> {
+    pub(crate) fn selected_image(&self) -> Option<u64> {
         self.doc.shapes.iter().find(|s| self.selection.contains(&s.id) && is_image(s)).map(|s| s.id)
     }
 
@@ -556,32 +556,143 @@ impl RayEtch {
     }
 
     /// Opzioni immagine > "Applica maschera all'immagine": with an image and closed shapes
-    /// selected, the picture is kept only inside the shapes (white outside).
+    /// selected, only the part of the picture inside the shapes is shown and engraved; outside
+    /// it is empty (not white). The shapes become the picture's mask: they aren't cut, they are
+    /// drawn dashed, and each can be picked by its outline and moved while the picture stays put;
+    /// moving the picture slides it under them (the person asked). The pixels are kept.
     pub fn apply_mask(&mut self) {
         let Some(id) = self.selected_image() else {
             self.status = tr("Seleziona un'immagine e le forme chiuse da usare come maschera.").into();
             return;
         };
-        let rings: Vec<Polyline> = self.selected_shapes().iter().filter(|s| !is_image(s)).flat_map(|s| s.world_paths()).filter(|p| p.closed).collect();
-        if rings.is_empty() {
+        let masks: Vec<u64> = self
+            .doc
+            .shapes
+            .iter()
+            .filter(|s| self.selection.contains(&s.id) && !is_image(s) && s.world_paths().iter().any(|p| p.closed))
+            .map(|s| s.id)
+            .collect();
+        if masks.is_empty() {
             self.status = tr("Seleziona anche una forma chiusa da usare come maschera.").into();
             return;
         }
         self.checkpoint_now();
-        let Some(s) = self.doc.shapes.iter_mut().find(|s| s.id == id) else { return };
-        let sh = s.clone();
-        if let Geometry::Image { w, h, px_w, px_h, gray } = &mut s.geom {
-            for r in 0..*px_h as usize {
-                for c in 0..*px_w as usize {
-                    let l = [-*w / 2.0 + (c as f64 + 0.5) * *w / *px_w as f64, *h / 2.0 - (r as f64 + 0.5) * *h / *px_h as f64];
-                    if !point_in_rings(sh.to_world(l), &rings) {
-                        gray[r * *px_w as usize + c] = 255;
-                    }
-                }
+        for s in self.doc.shapes.iter_mut() {
+            if masks.contains(&s.id) {
+                s.mask_of = Some(id);
+                s.groups.clear();
             }
         }
+        // the new mask replaces one the picture kept itself
+        if let Some(s) = self.doc.find_mut(id) {
+            s.mask = None;
+        }
+        self.selection = vec![id];
         self.image_changed(id);
         self.status = tr("Maschera applicata").into();
+    }
+
+    /// The masked picture the selection is about: a selected picture with a mask, or the picture
+    /// a selected mask shape belongs to.
+    pub(crate) fn masked_target(&self) -> Option<u64> {
+        self.doc.shapes.iter().filter(|s| self.selection.contains(&s.id)).find_map(|s| {
+            if is_image(s) && self.doc.image_mask(s.id).is_some() {
+                Some(s.id)
+            } else {
+                s.mask_of.filter(|_| self.doc.is_live_mask(s))
+            }
+        })
+    }
+
+    /// The picture's own mask, if any, given back as a shape in the drawing (on the layer it came
+    /// from), and the picture's mask shapes made ordinary shapes. Returns their ids.
+    fn release_masks(&mut self, id: u64) -> Vec<u64> {
+        let mut freed: Vec<u64> = Vec::new();
+        for s in self.doc.shapes.iter_mut() {
+            if s.mask_of == Some(id) {
+                s.mask_of = None;
+                freed.push(s.id);
+            }
+        }
+        let own = self.doc.find(id).and_then(|s| s.mask.clone().map(|m| (s.clone(), m)));
+        if let Some((pic, m)) = own {
+            if freed.is_empty() {
+                let rings: Vec<Polyline> = m.rings.iter().map(|r| Polyline { pts: r.pts.iter().map(|p| pic.to_world(*p)).collect(), closed: r.closed }).collect();
+                let mut b = BBox::empty();
+                for p in rings.iter().flat_map(|r| r.pts.iter()) {
+                    b.add(*p);
+                }
+                let c = b.center();
+                let sub = rings.into_iter().map(|r| Polyline { pts: r.pts.into_iter().map(|p| [p[0] - c[0], p[1] - c[1]]).collect(), closed: r.closed }).collect();
+                freed.push(self.doc.add_shape(Shape::new(0, Geometry::Path { subpaths: sub }, m.layer, c[0], c[1])));
+            }
+        }
+        freed
+    }
+
+    /// "Rimuovi maschera dall'immagine": the whole picture again; the mask becomes an ordinary
+    /// shape (the original's Remove Image Mask).
+    pub fn remove_mask(&mut self) {
+        let Some(id) = self.masked_target() else { return };
+        self.checkpoint_now();
+        let freed = self.release_masks(id);
+        if let Some(s) = self.doc.find_mut(id) {
+            s.mask = None;
+        }
+        self.selection = std::iter::once(id).chain(freed).collect();
+        self.image_changed(id);
+        self.status = tr("Maschera rimossa").into();
+    }
+
+    /// "Ritaglia immagine con la maschera" (the original's "Appiattisci maschera immagine",
+    /// Flatten Image Mask, renamed as the person asked): the picture is cut to the mask for
+    /// good (its pixels outside the mask's box dropped, what lies outside the mask inside the box
+    /// stays empty and now moves with the picture). The mask's outline goes away, as in LightBurn.
+    pub fn flatten_mask(&mut self) {
+        let Some(id) = self.masked_target() else { return };
+        let Some(rings) = self.doc.image_mask(id) else { return };
+        let Some(pic) = self.doc.find(id).cloned() else { return };
+        let Geometry::Image { w, h, px_w, px_h, gray } = &pic.geom else { return };
+        // the mask's box in the picture's pixels
+        let local: Vec<Polyline> = rings.iter().map(|r| Polyline { pts: r.pts.iter().map(|p| pic.to_local(*p)).collect(), closed: r.closed }).collect();
+        let mut lb = BBox::empty();
+        for p in local.iter().flat_map(|r| r.pts.iter()) {
+            lb.add(*p);
+        }
+        let (pw, ph) = (*px_w as f64, *px_h as f64);
+        let u = |x: f64| (x / w + 0.5) * pw;
+        let v = |y: f64| (0.5 - y / h) * ph;
+        let c0 = u(lb.min[0]).floor().clamp(0.0, pw) as usize;
+        let c1 = u(lb.max[0]).ceil().clamp(0.0, pw) as usize;
+        let r0 = v(lb.max[1]).floor().clamp(0.0, ph) as usize;
+        let r1 = v(lb.min[1]).ceil().clamp(0.0, ph) as usize;
+        if !lb.is_valid() || c1 <= c0 || r1 <= r0 {
+            self.status = tr("La maschera non copre l'immagine").into();
+            return;
+        }
+        self.checkpoint_now();
+        let (nw, nh) = (c1 - c0, r1 - r0);
+        let mut px = Vec::with_capacity(nw * nh);
+        for r in r0..r1 {
+            px.extend_from_slice(&gray[r * *px_w as usize + c0..r * *px_w as usize + c1]);
+        }
+        let (cw, chh) = (w / pw, h / ph);
+        let centre = [-w / 2.0 + (c0 + c1) as f64 / 2.0 * cw, h / 2.0 - (r0 + r1) as f64 / 2.0 * chh];
+        let layer = self.doc.shapes.iter().find(|s| s.mask_of == Some(id)).map(|s| s.layer).or(pic.mask.as_ref().map(|m| m.layer)).unwrap_or(pic.layer);
+        // the mask shapes are used up
+        self.doc.shapes.retain(|s| s.mask_of != Some(id));
+        let world_centre = pic.to_world(centre);
+        let at = pic.to_world([0.0, 0.0]);
+        if let Some(s) = self.doc.find_mut(id) {
+            s.geom = Geometry::Image { w: nw as f64 * cw, h: nh as f64 * chh, px_w: nw as u32, px_h: nh as u32, gray: px };
+            s.tx += world_centre[0] - at[0];
+            s.ty += world_centre[1] - at[1];
+            let mask_rings = local.into_iter().map(|r| Polyline { pts: r.pts.into_iter().map(|p| [p[0] - centre[0], p[1] - centre[1]]).collect(), closed: r.closed }).collect();
+            s.mask = Some(crate::model::ImageMask { rings: mask_rings, layer });
+        }
+        self.selection = vec![id];
+        self.image_changed(id);
+        self.status = tr("Immagine ritagliata con la maschera").into();
     }
 
     /// Opzioni immagine > "Salva bitmap elaborata": the picture as its layer will engrave it
@@ -592,24 +703,11 @@ impl RayEtch {
             return;
         };
         let Some(s) = self.doc.shapes.iter().find(|s| s.id == id).cloned() else { return };
-        let Some(cs) = self.doc.layers.get(s.layer).cloned() else { return };
-        let Geometry::Image { w, h, px_w, px_h, gray } = &s.geom else { return };
-        let interval = cs.interval.max(0.02);
-        let (cols, rows) = (((w * s.sx.abs()) / interval).ceil().max(1.0) as usize, ((h * s.sy.abs()) / interval).ceil().max(1.0) as usize);
-        if cols * rows > 40_000_000 {
+        let cs = self.doc.cut_of(&s).clone();
+        let Some((cols, rows, px)) = crate::adjustwin::processed_bitmap(&s, &cs, 40_000_000) else {
             self.status = tr("Immagine troppo grande da elaborare.").into();
             return;
-        }
-        let mut grid = vec![0.0f64; cols * rows];
-        for r in 0..rows {
-            for c in 0..cols {
-                let (u, v) = (((c as f64 + 0.5) / cols as f64 * *px_w as f64) as usize, ((r as f64 + 0.5) / rows as f64 * *px_h as f64) as usize);
-                let g = gray[v.min(*px_h as usize - 1) * *px_w as usize + u.min(*px_w as usize - 1)] as f64 / 255.0;
-                grid[r * cols + c] = if cs.negative { g } else { 1.0 - g };
-            }
-        }
-        crate::imageproc::apply(&cs, &mut grid, cols, rows, 0.0, rows as f64 * interval, interval);
-        let px: Vec<u8> = grid.iter().map(|v| (255.0 - v.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+        };
         let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("bitmap-elaborata.png").save_file() else { return };
         match image::GrayImage::from_raw(cols as u32, rows as u32, px).map(|im| im.save(&path)) {
             Some(Ok(())) => self.status = trf("Bitmap elaborata salvata in {}", &[&path.display()]),
@@ -621,7 +719,7 @@ impl RayEtch {
     /// Opzioni immagine > "Traccia immagine": open its window on the selected picture.
     pub fn open_trace(&mut self) {
         match self.selected_image() {
-            Some(image) => self.edit_dialog = Some(EditDialog::Trace { image, threshold: 128, ignore: 4 }),
+            Some(image) => self.trace_request = Some(image),
             None => self.status = tr("Seleziona un'immagine da tracciare.").into(),
         }
     }
@@ -632,12 +730,10 @@ impl RayEtch {
             self.status = tr("Seleziona un'immagine.").into();
             return;
         };
-        let orig = match self.doc.shapes.iter().find(|s| s.id == image).map(|s| &s.geom) {
-            Some(Geometry::Image { gray, .. }) => gray.clone(),
-            _ => return,
-        };
+        // the picture's own settings: the pixels stay as imported (as Proprietà forma shows them)
+        let Some(w) = crate::adjustwin::AdjustWin::new(self, image) else { return };
         self.checkpoint_now();
-        self.edit_dialog = Some(EditDialog::Adjust { image, orig, brightness: 0.0, contrast: 0.0, gamma: 1.0 });
+        self.edit_dialog = Some(EditDialog::Adjust(Box::new(w)));
     }
 
     /// Trace the picture: the outlines between darker-than-`threshold` and lighter pixels
@@ -645,7 +741,8 @@ impl RayEtch {
     /// shape on the current layer and selected.
     pub fn trace_image(&mut self, id: u64, threshold: u8, ignore: usize) -> usize {
         let Some(s) = self.doc.shapes.iter().find(|s| s.id == id).cloned() else { return 0 };
-        let Geometry::Image { w, h, px_w, px_h, gray } = &s.geom else { return 0 };
+        let Geometry::Image { w, h, px_w, px_h, .. } = &s.geom else { return 0 };
+        let gray = s.shown_gray();
         let (pw, ph) = (*px_w as usize, *px_h as usize);
         let dark = |c: isize, r: isize| c >= 0 && r >= 0 && (c as usize) < pw && (r as usize) < ph && gray[r as usize * pw + c as usize] < threshold;
         let loops = trace_loops(pw, ph, &dark);
@@ -677,7 +774,7 @@ impl RayEtch {
 
 /// Closed outlines around the dark pixels, in pixel units (corners at integer positions), from
 /// the edges between dark and light pixels chained into loops.
-fn trace_loops(pw: usize, ph: usize, dark: &dyn Fn(isize, isize) -> bool) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn trace_loops(pw: usize, ph: usize, dark: &dyn Fn(isize, isize) -> bool) -> Vec<Vec<(f64, f64)>> {
     use std::collections::HashMap;
     // directed edges with the dark pixel on their left, keyed by start corner
     let mut next: HashMap<(i64, i64), Vec<(i64, i64)>> = HashMap::new();
@@ -727,7 +824,19 @@ fn trace_loops(pw: usize, ph: usize, dark: &dyn Fn(isize, isize) -> bool) -> Vec
 /// The open tool windows of this module, and the current layer's flash on the canvas.
 pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     use egui::vec2;
+    if let Some(image) = app.trace_request.take() {
+        app.edit_dialog = Some(EditDialog::Trace(Box::new(crate::tracewin::TraceWin::new(ctx, image))));
+    }
     let Some(mut d) = app.edit_dialog.take() else { return };
+    // Traccia immagine and Regola Immagine have windows of their own
+    if let EditDialog::Trace(w) = d {
+        app.edit_dialog = crate::tracewin::show(app, ctx, *w).map(|w| EditDialog::Trace(Box::new(w)));
+        return;
+    }
+    if let EditDialog::Adjust(w) = d {
+        app.edit_dialog = crate::adjustwin::show(app, ctx, *w).map(|w| EditDialog::Adjust(Box::new(w)));
+        return;
+    }
     let mut keep = true;
     let mut open = true;
     let title = match &d {
@@ -735,8 +844,8 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
         EditDialog::Optimize { .. } => tr("Ottimizza le forme selezionate"),
         EditDialog::ConfirmDuplicates { .. } => tr("Duplicati trovati"),
         EditDialog::Circles { .. } => tr("Seleziona cerchi"),
-        EditDialog::Trace { .. } => tr("Traccia immagine"),
-        EditDialog::Adjust { .. } => tr("Regola immagine"),
+        EditDialog::Trace(_) => tr("Traccia immagine"),
+        EditDialog::Adjust(_) => tr("Regola Immagine"),
     };
     let mut action: Option<bool> = None;
     crate::theme::centered(ctx, "editops", egui::Window::new(title).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
@@ -776,49 +885,8 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                     });
                 });
             }
-            EditDialog::Trace { threshold, ignore, .. } => {
-                egui::Grid::new("trace").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                    ui.label(tr("Soglia"));
-                    ui.add(egui::Slider::new(threshold, 1..=254));
-                    ui.end_row();
-                    ui.label(tr("Ignora meno di (pixel)"));
-                    ui.add(egui::DragValue::new(ignore).range(0..=100000));
-                    ui.end_row();
-                });
-                ui.label(egui::RichText::new(tr("I pixel più scuri della soglia diventano forme vettoriali sul livello attuale.")).small().color(crate::theme::p().text_dim));
-            }
-            EditDialog::Adjust { image, orig, brightness, contrast, gamma } => {
-                let mut changed = false;
-                egui::Grid::new("adj").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                    ui.label(tr("Luminosità"));
-                    changed |= ui.add(egui::Slider::new(brightness, -100.0..=100.0)).changed();
-                    ui.end_row();
-                    ui.label(tr("Contrasto"));
-                    changed |= ui.add(egui::Slider::new(contrast, -100.0..=100.0)).changed();
-                    ui.end_row();
-                    ui.label(tr("Gamma"));
-                    changed |= ui.add(egui::Slider::new(gamma, 0.1..=4.0)).changed();
-                    ui.end_row();
-                });
-                if changed {
-                    let (b, c, g) = (*brightness, *contrast, *gamma);
-                    let id = *image;
-                    let k = (259.0 * (c * 2.55 + 255.0)) / (255.0 * (259.0 - c * 2.55));
-                    let px: Vec<u8> = orig
-                        .iter()
-                        .map(|&v| {
-                            let x = v as f64 + b * 2.55;
-                            let x = k * (x - 128.0) + 128.0;
-                            let x = (x.clamp(0.0, 255.0) / 255.0).powf(1.0 / g) * 255.0;
-                            x.round().clamp(0.0, 255.0) as u8
-                        })
-                        .collect();
-                    if let Some(Geometry::Image { gray, .. }) = app.doc.shapes.iter_mut().find(|s| s.id == id).map(|s| &mut s.geom) {
-                        *gray = px;
-                    }
-                    app.image_changed(id);
-                }
-            }
+            EditDialog::Trace(_) => {}
+            EditDialog::Adjust(_) => {}
         }
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -851,22 +919,12 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                     app.status = trf("Forme duplicate eliminate: {}", &[&n]);
                 }
                 EditDialog::Circles { by_size, min, max } => app.select_circles(*by_size, *min, *max),
-                EditDialog::Trace { image, threshold, ignore } => {
-                    app.trace_image(*image, *threshold, *ignore);
-                }
-                EditDialog::Adjust { .. } => app.status = tr("Immagine regolata").into(),
+                EditDialog::Trace(_) => {}
+                EditDialog::Adjust(_) => {}
             }
             keep = false;
         }
         Some(false) => {
-            if let EditDialog::Adjust { image, orig, .. } = &d {
-                let id = *image;
-                if let Some(Geometry::Image { gray, .. }) = app.doc.shapes.iter_mut().find(|s| s.id == id).map(|s| &mut s.geom) {
-                    *gray = orig.clone();
-                }
-                app.undo.pop();
-                app.image_changed(id);
-            }
             keep = false;
         }
         None => {}
