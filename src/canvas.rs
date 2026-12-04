@@ -130,6 +130,14 @@ pub(crate) fn rotate_handle_pos(corner: Pos2, mid: Pos2) -> Pos2 {
     corner + vec2(d.x.signum(), d.y.signum()) * ROTATE_HANDLE_OFFSET_PX
 }
 
+/// The key that shows the rotate arrows: R, held over the drawing on every system (Alt opens the
+/// window's menu on Windows, Shift keeps proportions there, Ctrl/Cmd scales from the centre). On
+/// macOS Shift does it too, as before. Not while a text box takes the keys.
+pub fn rotate_key_held(ctx: &egui::Context, mods: &egui::Modifiers) -> bool {
+    let r = !ctx.egui_wants_keyboard_input() && !mods.command && ctx.input(|i| i.key_down(egui::Key::R));
+    r || (cfg!(target_os = "macos") && mods.shift)
+}
+
 /// Start turning the selection when `p0` is on one of its rotate arrows; true when it was.
 fn grab_rotate_arrow(app: &mut RayEtch, sel_box: &BBox, xf: &Xf, p0: P2, frame: u64) -> bool {
     let pivot = sel_box.center();
@@ -505,7 +513,7 @@ fn picture_key(s: &Shape, masked: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     if let Geometry::Image { w, h: hh, px_w, px_h, .. } = &s.geom {
-        (w.to_bits(), hh.to_bits(), px_w, px_h, masked).hash(&mut h);
+        (w.to_bits(), hh.to_bits(), px_w, px_h, masked, s.image_alpha().is_some()).hash(&mut h);
         let a = &s.adjust;
         (a.brightness.to_bits(), a.contrast.to_bits(), a.gamma.to_bits(), a.sharpen_radius, a.sharpen_amount.to_bits(), a.denoise).hash(&mut h);
     }
@@ -531,15 +539,22 @@ fn draw_image(app: &mut RayEtch, ctx: &egui::Context, painter: &egui::Painter, x
         app.texture_keys.insert(s.id, key);
         let (pw, ph) = (*px_w as usize, *px_h as usize);
         let gray = s.shown_gray();
-        let img = if border == 0 {
+        // a transparent picture shows what is under it where it is clear
+        let alpha = s.image_alpha();
+        let colour = |i: usize| match alpha {
+            Some(a) => Color32::from_rgba_unmultiplied(gray[i], gray[i], gray[i], a[i]),
+            None => Color32::from_gray(gray[i]),
+        };
+        let img = if border == 0 && alpha.is_none() {
             egui::ColorImage::from_gray([pw, ph], &gray)
+        } else if border == 0 {
+            egui::ColorImage::new([pw, ph], (0..pw * ph).map(colour).collect())
         } else {
             let (bw, bh) = (pw + 2, ph + 2);
             let mut px = vec![Color32::TRANSPARENT; bw * bh];
             for r in 0..ph {
                 for c in 0..pw {
-                    let g = gray[r * pw + c];
-                    px[(r + 1) * bw + c + 1] = Color32::from_gray(g);
+                    px[(r + 1) * bw + c + 1] = colour(r * pw + c);
                 }
             }
             egui::ColorImage::new([bw, bh], px)
@@ -693,15 +708,14 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(p0) = press {
                     let mut started = false;
-                    // the curved arrows just outside the corners turn the selection freely; they
-                    // show all the time, as in the original (reference pictures 35, 40, 45), and
-                    // with Shift held on macOS they take the corners' place (as the person asked)
-                    let arrows = sel_box.is_valid() && app.edit_switches[2];
-                    if arrows && mods.shift && cfg!(target_os = "macos") {
+                    // the rotate key (R, on every system) turns the corner handles into curved
+                    // arrows that turn the selection freely (the person prefers them behind a key)
+                    let rotate_key = rotate_key_held(&ctx, &mods);
+                    if sel_box.is_valid() && app.edit_switches[2] && rotate_key {
                         started = grab_rotate_arrow(app, &sel_box, &xf, p0, frame);
                     }
-                    // while Shift shows the rotate arrows, corners don't resize
-                    if sel_box.is_valid() && !started && (!mods.shift || !cfg!(target_os = "macos")) && app.edit_switches[1] {
+                    // while the arrows show, corners don't resize
+                    if sel_box.is_valid() && !started && !rotate_key && app.edit_switches[1] {
                         for (i, hp) in handle_points(&sel_box).iter().enumerate() {
                             let sp = xf.to_screen(*hp);
                             let pp = xf.to_screen(p0);
@@ -712,10 +726,6 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                                 break;
                             }
                         }
-                    }
-                    // the squares come first; just outside them, the arrows
-                    if arrows && !started {
-                        started = grab_rotate_arrow(app, &sel_box, &xf, p0, frame);
                     }
                     if !started {
                         let inside_sel = sel_box.is_valid() && p0[0] >= sel_box.min[0] && p0[0] <= sel_box.max[0] && p0[1] >= sel_box.min[1] && p0[1] <= sel_box.max[1];
@@ -1297,18 +1307,16 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     if sel_box.is_valid() && app.tool == Tool::Select {
         let r = Rect::from_two_pos(xf.to_screen(sel_box.min), xf.to_screen(sel_box.max)).expand(2.0);
         painter.extend(egui::Shape::dashed_line(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], Stroke::new(1.0, crate::theme::ACCENT), 3.0, 3.0));
-        let rotating = matches!(app.drag, Drag::Rotate { .. }) || (mods.shift && cfg!(target_os = "macos") && matches!(app.drag, Drag::None));
+        let rotating = app.edit_switches[2] && (matches!(app.drag, Drag::Rotate { .. }) || (rotate_key_held(&ctx, &mods) && matches!(app.drag, Drag::None)));
         let mid = r.center();
         let mut on_arrow = false;
         for (i, hp) in handle_points(&sel_box).into_iter().enumerate() {
             let c = xf.to_screen(hp);
-            // the rotate arrows outside the corners, always (as the original shows them)
-            if i % 2 == 0 && app.edit_switches[2] {
+            // with the rotate key held, the corners become the curved rotate arrows
+            if rotating && i % 2 == 0 {
                 let at = rotate_handle_pos(c, mid);
                 draw_rotate_arrow(&painter, c, at);
-                on_arrow |= hover.is_some_and(|h| (h - at).length() < ROTATE_GRAB_PX && (h - c).length() >= handle_px(app).max(7.0));
-            }
-            if rotating && i % 2 == 0 {
+                on_arrow |= hover.is_some_and(|h| (h - at).length() < ROTATE_GRAB_PX);
                 continue;
             }
             let hr = Rect::from_center_size(c, Vec2::splat(handle_px(app)));
@@ -1319,6 +1327,8 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         if on_arrow && matches!(app.drag, Drag::None) {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
             app.status = crate::i18n::tr("Trascina la freccia per ruotare liberamente intorno al centro").into();
+        } else if rotating && matches!(app.drag, Drag::None) {
+            app.status = crate::i18n::tr("Tieni premuto R e trascina una freccia agli angoli per ruotare").into();
         }
         let c = xf.to_screen(sel_box.center());
         painter.line_segment([c - vec2(4.0, 0.0), c + vec2(4.0, 0.0)], Stroke::new(1.0, Color32::LIGHT_GRAY));

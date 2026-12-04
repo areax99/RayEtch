@@ -295,8 +295,10 @@ impl MaterialTest {
         }
     }
 
-    /// Built-in presets (Impostazioni predefinite integrate). Their numbers live in a compressed
-    /// resource of the original that wasn't read: these values are estimates.
+    /// Built-in presets (Impostazioni predefinite integrate): CO2 and diode, cut and engrave (the
+    /// person, 4 December 2026). The cut tests are Line with air assist on and slower speeds; the
+    /// engrave tests are Fill and faster. The original publishes no fixed numbers (they are
+    /// starting ranges to check before running), so these ranges are RayEtch's own estimates.
     pub fn preset(&mut self, which: usize) {
         let (rows, cols, mode) = match which {
             // speeds (mm/min) as the person set them; powers estimated
@@ -316,6 +318,9 @@ impl MaterialTest {
         self.cols.min = cols.1;
         self.cols.max = cols.2;
         self.material.mode = mode;
+        if mode == CutMode::Line {
+            self.material.air = true;
+        }
     }
 
     /// Size of the finished test (cells, labels and border), mm.
@@ -521,6 +526,26 @@ mod tests {
     }
 
     /// "Diode - Cut test": every cell and the text are cut as lines, nothing is filled.
+    /// The labels sit beside their rows and columns, and the border is cut last, around it all.
+    #[test]
+    fn border_is_cut_last() {
+        let base = Document::default();
+        let mut t = MaterialTest::new(&base.device);
+        t.enable_border = true;
+        t.preset(0);
+        assert_eq!(t.material.mode, CutMode::Line);
+        assert!(t.material.air);
+        let doc = t.build(&base);
+        let rows = doc.cut_rows();
+        assert_eq!(crate::model::row_layer(*rows.last().unwrap()), 2);
+        // the border holds every cell and label
+        let border = doc.shapes.iter().find(|s| s.layer == 2).unwrap().bbox();
+        for s in doc.shapes.iter().filter(|s| s.layer != 2) {
+            let b = s.bbox();
+            assert!(b.min[0] >= border.min[0] && b.max[0] <= border.max[0] && b.min[1] >= border.min[1] && b.max[1] <= border.max[1]);
+        }
+    }
+
     #[test]
     fn diode_cut_test_has_no_fill() {
         let base = Document::default();

@@ -630,6 +630,12 @@ pub fn window(app: &mut crate::app::RayEtch, ctx: &egui::Context) {
                     // UpdateCharactersRemaining (0x1008157b0): characters left / most allowed
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         ui.label(format!("{} / {}", max.saturating_sub(d.spec.content.chars().count()), max));
+                        // a marker holds no text, only the number of a symbol in its dictionary
+                        if let Engine::Marker(&(_, codes)) = d.spec.kind().engine {
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                                ui.label(egui::RichText::new(crate::i18n::trf("Numero del marker: da 0 a {}", &[&(codes.len() - 1)])).color(crate::theme::p().text_dim));
+                            });
+                        }
                     });
                 }
             }
@@ -654,7 +660,7 @@ pub fn window(app: &mut crate::app::RayEtch, ctx: &egui::Context) {
                     }
                 })
                 .response
-                .on_hover_text(tr("Testo variabile: numeri di serie (d, h, H; es. SN-0000d), data e ora (es. yyyy-MM-dd hh:mm) o unione CSV (%0, %1… = colonne della riga attuale). Il contatore si imposta nella scheda Testo variabile."));
+                .on_hover_text(tr("Testo variabile: numeri di serie (d, h, H; es. SN-0dddd), data e ora (es. yyyy-MM-dd hh:mm) o unione CSV (%0, %1… = colonne della riga attuale). Il contatore si imposta nella scheda Testo variabile."));
                 ui.end_row();
                 ui.label(tr("Offset variabile:"));
                 ui.add_enabled(d.spec.eval != crate::vartext::EVAL_NORMAL, egui::DragValue::new(&mut d.spec.var_offset).speed(0.2).range(-100000..=100000));
@@ -734,6 +740,22 @@ pub fn window(app: &mut crate::app::RayEtch, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The person (4 December 2026): ArUco MIP 36h11 is the original ArUco library's 6×6
+    /// dictionary with 250 markers (0–249), ArUco OpenCV 7x7 is OpenCV's DICT_7X7_1000 (0–999).
+    #[test]
+    fn aruco_dictionaries() {
+        let codes = |name: &str| match KINDS.iter().find(|k| k.name == name).unwrap().engine {
+            Engine::Marker(&(n, c)) => (n, c.len()),
+            _ => panic!("{name} is not a marker"),
+        };
+        assert_eq!(codes("ArUco MIP 36h11"), (6, 250));
+        assert_eq!(codes("ArUco OpenCV 7x7"), (7, 1000));
+        let kind = KINDS.iter().position(|k| k.name == "ArUco MIP 36h11").unwrap();
+        let spec = |content: &str| BarcodeSpec { kind, content: content.into(), ..BarcodeSpec::new(20.0, 20.0) };
+        assert!(encode(&spec("249")).is_ok());
+        assert!(encode(&spec("250")).is_err());
+    }
 
     #[test]
     fn wifi_and_contact_contents() {

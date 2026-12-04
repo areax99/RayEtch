@@ -341,11 +341,16 @@ impl RayEtch {
         let (nw, nh) = (x1 - x0, y1 - y0);
         let (kx, ky) = (*w / *px_w as f64, *h / *px_h as f64);
         let mut ng = Vec::with_capacity(nw * nh);
+        let mut na = Vec::with_capacity(nw * nh);
+        let old_alpha = img.image_alpha();
         for r in y0..y1 {
             for c in x0..x1 {
                 let l = [-*w / 2.0 + (c as f64 + 0.5) * kx, *h / 2.0 - (r as f64 + 0.5) * ky];
-                let v = gray[r * *px_w as usize + c];
-                ng.push(if point_in_rings(img.to_world(l), &rings) { v } else { 255 });
+                let i = r * *px_w as usize + c;
+                let inside = point_in_rings(img.to_world(l), &rings);
+                ng.push(if inside { gray[i] } else { 255 });
+                // outside the shape the picture is clear (empty), not white
+                na.push(if inside { old_alpha.map_or(255, |a| a[i]) } else { 0 });
             }
         }
         // the new picture's centre, in world mm
@@ -354,6 +359,7 @@ impl RayEtch {
         self.checkpoint_now();
         if let Some(s) = self.doc.shapes.iter_mut().find(|s| s.id == img.id) {
             s.geom = Geometry::Image { w: nw as f64 * kx, h: nh as f64 * ky, px_w: nw as u32, px_h: nh as u32, gray: ng };
+            s.alpha = Some(na);
             s.tx = wc[0];
             s.ty = wc[1];
         }

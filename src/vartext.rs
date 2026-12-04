@@ -105,7 +105,7 @@ pub fn looks_like_pattern(text: &str, eval: usize) -> bool {
 pub fn starter_pattern(eval: usize) -> &'static str {
     match eval {
         EVAL_DATE => "dd/MM/yyyy",
-        EVAL_SERIAL => "000d",
+        EVAL_SERIAL => "0dddd",
         EVAL_MERGE => "%0",
         _ => "",
     }
@@ -122,8 +122,10 @@ pub fn evaluate(content: &str, eval: usize, offset: i64) -> String {
 
 /// Core_VariableText::FormatSerial (0x10071c510): `d` a decimal digit, `h`/`H` a lower/upper
 /// case hex digit; a run of them is one number that many digits wide (the last digits kept
-/// when it is longer), zeros just before the run pad it with zeros; text in single quotes stays
-/// as written ('' is a quote); a second number in one pattern is "bad serial format".
+/// when it is longer). A 0 just before the run pads it with zeros to the run's width (the
+/// person, 4 December 2026: 0ddd → 001, 0dddd → 0045, ddd → 45, no padding); other zeros are
+/// plain text. Text in single quotes stays as written ('' is a quote), so a prefix holding zeros
+/// or a d goes in quotes ('SN-01'0ddd); a second number in one pattern is "bad serial format".
 pub fn format_serial(fmt: &str, n: i64) -> String {
     let c: Vec<char> = fmt.chars().collect();
     let mut out = String::new();
@@ -159,7 +161,11 @@ pub fn format_serial(fmt: &str, n: i64) -> String {
             while k + run < c.len() && c[k + run] == f {
                 run += 1;
             }
-            let width = zeros + run;
+            // the zeros before the pad flag are plain text
+            if zeros > 1 {
+                out += &"0".repeat(zeros - 1);
+            }
+            let width = run;
             let mut s = match f {
                 'd' => n.to_string(),
                 'h' => format!("{:x}", n),
@@ -436,7 +442,7 @@ pub fn panel(app: &mut crate::app::RayEtch, ui: &mut eframe::egui::Ui) {
         }
     }
     ui.add_space(8.0);
-    ui.label(egui::RichText::new(tr("Serie: d = cifra, h/H = esadecimale, 0 = riempi con zeri (es. SN-0000d). Data/Ora: yyyy MM dd hh mm ss, 'testo' tra apici. CSV: %0, %1… colonne della riga Attuale.")).small().color(crate::theme::p().text_dim));
+    ui.label(egui::RichText::new(tr("Serie: d = cifra, h/H = esadecimale, 0 = riempi con zeri (es. SN-0dddd). Data/Ora: yyyy MM dd hh mm ss, 'testo' tra apici. CSV: %0, %1… colonne della riga Attuale.")).small().color(crate::theme::p().text_dim));
     if app.doc.vars != before {
         app.dirty = true;
         crate::barcode::refresh_variable(app);
@@ -449,11 +455,19 @@ mod tests {
 
     #[test]
     fn serial_patterns() {
-        assert_eq!(format_serial("SN-0000d", 42), "SN-00042");
+        // the person's examples: one 0 then as many d as the digits wanted
+        assert_eq!(format_serial("0ddd", 1), "001");
+        assert_eq!(format_serial("0ddd", 45), "045");
+        assert_eq!(format_serial("0ddd", 120), "120");
+        assert_eq!(format_serial("0dddd", 45), "0045");
+        assert_eq!(format_serial("ddd", 45), "45");
+        assert_eq!(format_serial("'SN-01'0ddd", 7), "SN-01007");
+        assert_eq!(format_serial("SN-0dddd", 42), "SN-0042");
         assert_eq!(format_serial("ddd", 7), "7");
         assert_eq!(format_serial("dd", 1234), "34");
-        assert_eq!(format_serial("0HH", 255), "0FF");
-        assert_eq!(format_serial("'d'-0hh", 10), "d-00a");
+        assert_eq!(format_serial("0HH", 255), "FF");
+        assert_eq!(format_serial("0HHH", 255), "0FF");
+        assert_eq!(format_serial("'d'-0hh", 10), "d-0a");
         assert_eq!(format_serial("d d", 1), "bad serial format");
         assert_eq!(format_serial("Lotto 0", 5), "Lotto 0");
     }
@@ -493,7 +507,7 @@ mod pattern_tests {
         assert!(!looks_like_pattern("RayEtch", EVAL_DATE));
         assert!(looks_like_pattern("'Lotto' dd/MM/yyyy", EVAL_DATE));
         assert!(!looks_like_pattern("RayEtch", EVAL_SERIAL));
-        assert!(looks_like_pattern("SN-0000d", EVAL_SERIAL));
+        assert!(looks_like_pattern("SN-0dddd", EVAL_SERIAL));
         assert!(!looks_like_pattern("Nome", EVAL_MERGE));
         assert!(looks_like_pattern("%0 %1", EVAL_MERGE));
         assert_eq!(format_serial(starter_pattern(EVAL_SERIAL), 7), "0007");

@@ -2,6 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod adjustwin;
+mod artlib;
 mod tracewin;
 mod app;
 mod barcode;
@@ -206,6 +207,13 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
             }
             if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("material")) {
                 a.open_material_test();
+                // material,mtpreset<n>: built-in preset n chosen in the list, as a click would
+                if let Some(n) = std::env::var("RAYETCH_OPEN").ok().and_then(|v| v.split(',').find_map(|w| w.strip_prefix("mtpreset").and_then(|n| n.parse::<usize>().ok()))) {
+                    if let Some(t) = a.material_test.as_mut() {
+                        t.preset(n);
+                    }
+                    a.material_preset_sel = i18n::tr(["CO2 - Test di taglio", "CO2 - Test di incisione", "Diodo - Test di taglio", "Diodo - Test di incisione"][n.min(3)]).to_string();
+                }
                 // material,mtedit1: the cut-settings editor on the test's text setting
                 if let Some(k) = std::env::var("RAYETCH_OPEN").ok().and_then(|v| v.split(',').find_map(|w| w.strip_prefix("mtedit").and_then(|n| n.parse::<usize>().ok()))) {
                     a.test_edit = Some(k);
@@ -239,10 +247,15 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
                 if let Some(d) = a.barcode_dialog.as_mut() {
                     d.spec.kind = barcode::DEFAULT_KIND;
                     d.spec.content = "https://example.com".into();
+                    // barcode,aruco: ArUco MIP 36h11 marker number 7
+                    if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("aruco")) {
+                        d.spec.kind = barcode::KINDS.iter().position(|k| k.name == "ArUco MIP 36h11").unwrap_or(0);
+                        d.spec.content = "7".into();
+                    }
                     // barcode,serial: a Code 128 serial number, counter at 41, offset 1
                     if std::env::var("RAYETCH_OPEN").is_ok_and(|v| v.contains("serial")) {
                         d.spec.kind = 12;
-                        d.spec.content = "SN-0000d".into();
+                        d.spec.content = "SN-0dddd".into();
                         d.spec.eval = vartext::EVAL_SERIAL;
                         d.spec.var_offset = 1;
                         a.doc.vars.current = 41;

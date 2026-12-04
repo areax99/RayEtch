@@ -224,9 +224,9 @@ pub struct CutSetting {
     pub cells_per_inch: f64,
     /// Halftone screen angle, degrees. The original Image window shows 22.5.
     pub halftone_angle: f64,
-    /// Dot mode: the longest stop on a fully black dot, ms (dotTime; default estimated).
+    /// Dot mode: the longest stop on a fully black dot, ms (dotTime; default 0 ms, the person).
     pub dot_time_ms: f64,
-    /// Dot mode: distance between dots along a line, mm (dotSpacing; default estimated).
+    /// Dot mode: distance between dots along a line, mm (dotSpacing; default 0.1 mm, the person).
     pub dot_spacing: f64,
     pub frequency: u32,
     // --- Common tab (Line mode) ---
@@ -234,6 +234,9 @@ pub struct CutSetting {
     /// mm, + grows outer shapes and shrinks holes
     pub kerf: f64,
     pub perforate: bool,
+    /// "Modalità punto" on a Line layer (DSP controllers, the person): the head stops every
+    /// dot_spacing mm along the path and fires for dot_time_ms instead of cutting
+    pub line_dot: bool,
     /// mm of cut in perforation mode
     pub perf_len: f64,
     /// mm skipped in perforation mode
@@ -319,13 +322,14 @@ impl Default for CutSetting {
             pass_through: false,
             cells_per_inch: 50.0,
             halftone_angle: 22.5,
-            dot_time_ms: 1.0,
+            dot_time_ms: 0.0,
             dot_spacing: 0.1,
             frequency: 20000,
             // CutSetting::Reset 0x1009db52c / CUT_PARAMS ctor 0x1009f4744
             kerf_enabled: false,
             kerf: 0.0,
             perforate: false,
+            line_dot: false,
             perf_len: 0.1,
             perf_skip: 0.1,
             tabs_enabled: false,
@@ -685,7 +689,15 @@ pub struct Shape {
     /// lowest first (the order inside a group is still optimised).
     #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub priority: i32,
+    /// A picture's transparency, one value per pixel (0 clear .. 255 solid), when its file had
+    /// any (the person asked). The grey pixels are already laid over white; clear pixels are
+    /// shown empty, never engraved, and Traccia trasparenza follows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<Vec<u8>>,
 }
+
+/// A pixel at least this solid is part of the picture; below it, it is transparent.
+pub const SOLID_ALPHA: u8 = 128;
 
 fn is_zero_i32(v: &i32) -> bool {
     *v == 0
@@ -1010,7 +1022,7 @@ impl Geometry {
 
 impl Shape {
     pub fn new(id: u64, geom: Geometry, layer: usize, x: f64, y: f64) -> Self {
-        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false, start: None, reversed: false, mask_of: None, mask: None, adjust: ImageAdjust::default(), power_scale: 100.0, priority: 0 }
+        Shape { id, geom, layer, tx: x, ty: y, sx: 1.0, sy: 1.0, rot: 0.0, groups: Vec::new(), tabs: Vec::new(), barcode: None, locked: false, start: None, reversed: false, mask_of: None, mask: None, adjust: ImageAdjust::default(), power_scale: 100.0, priority: 0, alpha: None }
     }
 
     /// World positions of the manual tabs.
@@ -1050,6 +1062,14 @@ impl Shape {
             }
         }
         best
+    }
+
+    /// A picture's transparency, when it has one that fits its pixels.
+    pub fn image_alpha(&self) -> Option<&[u8]> {
+        match (&self.geom, &self.alpha) {
+            (Geometry::Image { px_w, px_h, .. }, Some(a)) if a.len() == *px_w as usize * *px_h as usize => Some(a),
+            _ => None,
+        }
     }
 
     /// A picture's pixels as shown and engraved: with its own adjustments, if any.

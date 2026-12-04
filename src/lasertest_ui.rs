@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, vec2};
 const INTERVAL_FILE: &str = "interval_test.json";
 const PRESETS_FILE: &str = "material_test_presets.json";
 /// Names of the built-in presets, in the original's list order.
-const BUILTIN_PRESETS: [&str; 4] = ["CO2 - Cut test", "CO2 - Engrave test", "Diode - Cut test", "Diode - Engrave test"];
+const BUILTIN_PRESETS: [&str; 4] = ["CO2 - Test di taglio", "CO2 - Test di incisione", "Diodo - Test di taglio", "Diodo - Test di incisione"];
 
 impl RayEtch {
     /// MainWindow::on_actionInterval_Test_triggered 0x10068bbfc.
@@ -227,7 +227,8 @@ fn material_window(app: &mut RayEtch, ctx: &egui::Context) {
             egui::ComboBox::from_id_salt("mt_preset").width(260.0).selected_text(sel.clone()).show_ui(ui, |ui| {
                 ui.add_enabled(false, egui::Label::new(tr("-----Impostazioni predefinite integrate-----")));
                 for (i, name) in BUILTIN_PRESETS.iter().enumerate() {
-                    if ui.selectable_label(sel == *name, *name).clicked() {
+                    let name = tr(name);
+                    if ui.selectable_label(sel == name, name).clicked() {
                         sel = name.to_string();
                         t.preset(i);
                     }
@@ -252,6 +253,10 @@ fn material_window(app: &mut RayEtch, ctx: &egui::Context) {
             ui.label(tr("Titolo"));
             ui.add(egui::TextEdit::singleline(&mut t.title).desired_width(260.0));
         });
+        // the built-in presets are starting ranges (the person): check them before running
+        if BUILTIN_PRESETS.iter().any(|n| tr(n) == sel) {
+            ui.label(egui::RichText::new(tr("Valori di partenza: controllali, poi usa Anteprima e Inquadra prima di avviare.")).small().color(theme::p().text_dim));
+        }
         ui.add_space(6.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {

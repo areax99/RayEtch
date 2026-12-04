@@ -323,6 +323,8 @@ pub struct Shown {
     pub console: bool,
     pub shape: bool,
     pub var_text: bool,
+    /// "Libreria artistica": the art library panel beside the tools (off at first, as in the original)
+    pub art: bool,
     /// F12 "Attiva/disattiva pannelli laterali"
     pub side_panels: bool,
 }
@@ -347,6 +349,7 @@ impl Default for Shown {
             console: true,
             shape: true,
             var_text: true,
+            art: false,
             side_panels: true,
         }
     }

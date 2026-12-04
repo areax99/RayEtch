@@ -85,7 +85,7 @@ fn rows(app: &RayEtch) -> Vec<Row> {
 /// Whether a row can run now.
 fn enabled(app: &RayEtch, id: &str) -> bool {
     match id {
-        "art_library_add" => false,
+        "art_library_add" => !app.selection.is_empty(),
         "show_properties" => true,
         _ => app.can(id),
     }
@@ -180,6 +180,7 @@ pub fn canvas_menu(app: &mut RayEtch, resp: &egui::Response) {
             crate::prefs::set_current(&app.prefs);
             app.menu_dirty = true;
         }
+        Some("art_library_add") => crate::artlib::add_selection(app),
         Some(id) => crate::sysmenu::run(app, &ctx, id),
         None => {}
     }

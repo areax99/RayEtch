@@ -253,6 +253,8 @@ pub struct RayEtch {
     pub selected_row: Option<usize>,
     /// Traccia immagine asked for this picture: its window opens at the next frame.
     pub trace_request: Option<u64>,
+    /// Libreria artistica: the open libraries and the panel's state
+    pub art: crate::artlib::ArtState,
     /// The canvas selection the layer list last followed: when it changes, the row of the last
     /// selected object's layer is selected (the person's request).
     pub row_follows: Vec<u64>,
@@ -531,6 +533,21 @@ impl RayEtch {
                 app.selection = vec![a];
                 app.rotate_sel(20.0);
             }
+            // RAYETCH_OPEN=art: the Libreria artistica panel with three drawings kept from the
+            // project (a test run saves no library)
+            if v.contains("art") {
+                let shapes = [
+                    Geometry::Rect { w: 80.0, h: 50.0, radius: 8.0 },
+                    Geometry::Ellipse { rx: 40.0, ry: 40.0 },
+                    Geometry::Polygon { sides: 6, r: 40.0, ry: None },
+                ];
+                for (i, g) in shapes.into_iter().enumerate() {
+                    let a = app.doc.add_shape(Shape::new(0, g, i, 120.0 + 100.0 * i as f64, 250.0));
+                    app.selection = vec![a];
+                    crate::artlib::add_selection(&mut app);
+                }
+                app.selection.clear();
+            }
             // RAYETCH_OPEN=combine: two overlapping squares picked, the combine menu open
             // (and with "assist" the assistant showing the union)
             if v.contains("combine") {
@@ -656,6 +673,7 @@ impl RayEtch {
             current_layer: 0,
             selected_row: None,
             trace_request: None,
+            art: Default::default(),
             row_follows: Vec::new(),
             right_tab: RightTab::Laser,
             reset_layout: false,
@@ -2463,6 +2481,7 @@ impl eframe::App for RayEtch {
         crate::panels::status_bar(self, ui);
         crate::panels::palette_bar(self, ui);
         crate::panels::tool_bar(self, ui);
+        crate::artlib::panel(self, ui);
         // Modifica nodi: its toolbar beside the tools (pictures 24-32)
         crate::curves::node_toolbar(self, ui);
         crate::panels::right_panel(self, ui);

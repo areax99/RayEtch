@@ -541,7 +541,9 @@ impl RayEtch {
         match crate::import::import_image(&p) {
             Ok(new) => {
                 self.checkpoint_now();
+                let new_alpha = new.alpha.clone();
                 if let (Some(s), Geometry::Image { px_w, px_h, gray, .. }) = (self.doc.shapes.iter_mut().find(|s| s.id == id), new.geom) {
+                    s.alpha = new_alpha;
                     if let Geometry::Image { px_w: w0, px_h: h0, gray: g0, .. } = &mut s.geom {
                         *w0 = px_w;
                         *h0 = px_h;
@@ -673,8 +675,12 @@ impl RayEtch {
         self.checkpoint_now();
         let (nw, nh) = (c1 - c0, r1 - r0);
         let mut px = Vec::with_capacity(nw * nh);
+        let mut na: Option<Vec<u8>> = pic.image_alpha().map(|_| Vec::with_capacity(nw * nh));
         for r in r0..r1 {
             px.extend_from_slice(&gray[r * *px_w as usize + c0..r * *px_w as usize + c1]);
+            if let (Some(out), Some(a)) = (na.as_mut(), pic.image_alpha()) {
+                out.extend_from_slice(&a[r * *px_w as usize + c0..r * *px_w as usize + c1]);
+            }
         }
         let (cw, chh) = (w / pw, h / ph);
         let centre = [-w / 2.0 + (c0 + c1) as f64 / 2.0 * cw, h / 2.0 - (r0 + r1) as f64 / 2.0 * chh];
@@ -685,6 +691,7 @@ impl RayEtch {
         let at = pic.to_world([0.0, 0.0]);
         if let Some(s) = self.doc.find_mut(id) {
             s.geom = Geometry::Image { w: nw as f64 * cw, h: nh as f64 * chh, px_w: nw as u32, px_h: nh as u32, gray: px };
+            s.alpha = na.take();
             s.tx += world_centre[0] - at[0];
             s.ty += world_centre[1] - at[1];
             let mask_rings = local.into_iter().map(|r| Polyline { pts: r.pts.into_iter().map(|p| [p[0] - centre[0], p[1] - centre[1]]).collect(), closed: r.closed }).collect();

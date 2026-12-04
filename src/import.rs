@@ -238,7 +238,9 @@ pub fn import_image(path: &std::path::Path) -> Result<Shape, String> {
         h = nh;
     }
     let mut gray = Vec::with_capacity((w * h) as usize);
+    let mut alpha = Vec::with_capacity((w * h) as usize);
     for p in rgba.pixels() {
+        alpha.push(p[3]);
         let a = p[3] as f64 / 255.0;
         let l = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
         gray.push((l * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0) as u8);
@@ -247,7 +249,12 @@ pub fn import_image(path: &std::path::Path) -> Result<Shape, String> {
     let mm_per_px = 25.4 / dpi * (ow as f64 / w as f64);
     let wmm = w as f64 * mm_per_px;
     let hmm = h as f64 * mm_per_px;
-    Ok(Shape::new(0, Geometry::Image { w: wmm, h: hmm, px_w: w, px_h: h, gray }, 0, wmm / 2.0 + 10.0, hmm / 2.0 + 10.0))
+    let mut s = Shape::new(0, Geometry::Image { w: wmm, h: hmm, px_w: w, px_h: h, gray }, 0, wmm / 2.0 + 10.0, hmm / 2.0 + 10.0);
+    // its transparency, kept when the file has any
+    if alpha.iter().any(|a| *a < 255) {
+        s.alpha = Some(alpha);
+    }
+    Ok(s)
 }
 
 #[cfg(test)]

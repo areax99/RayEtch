@@ -170,7 +170,13 @@ pub(crate) fn processed_bitmap(s: &Shape, cs: &CutSetting, max_cells: usize) -> 
     for r in 0..rows {
         for c in 0..cols {
             let (u, v) = (((c as f64 + 0.5) / cols as f64 * *px_w as f64) as usize, ((r as f64 + 0.5) / rows as f64 * *px_h as f64) as usize);
-            let g = gray[v.min(*px_h as usize - 1) * *px_w as usize + u.min(*px_w as usize - 1)] as f64 / 255.0;
+            let i = v.min(*px_h as usize - 1) * *px_w as usize + u.min(*px_w as usize - 1);
+            // a transparent pixel is off the picture (never burned)
+            if s.image_alpha().is_some_and(|a| a[i] < crate::model::SOLID_ALPHA) {
+                grid[r * cols + c] = -1.0;
+                continue;
+            }
+            let g = gray[i] as f64 / 255.0;
             grid[r * cols + c] = if cs.negative { g } else { 1.0 - g };
         }
     }

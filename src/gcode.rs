@@ -495,10 +495,11 @@ pub fn flood_regions(lines: &[(f64, Vec<(f64, f64)>)]) -> Vec<Vec<(f64, Vec<(f64
     regions
 }
 
-/// The rings a ramp measures from: all of them, or with "rampOuter" only the outer ones
-/// (rings not inside an odd number of others).
-fn ramp_edges(rot: &[Vec<P2>], outer_only: bool) -> Vec<Vec<P2>> {
-    if !outer_only {
+/// The rings a ramp measures from (the person, 4 December 2026): with "rampOuter" ("Rampa
+/// esterna") all of them, the outer edges too; without it only the inner ones (rings inside an
+/// odd number of others), so a rubber stamp's outer edge stays sharp and supported.
+fn ramp_edges(rot: &[Vec<P2>], with_outer: bool) -> Vec<Vec<P2>> {
+    if with_outer {
         return rot.to_vec();
     }
     rot.iter()
@@ -506,7 +507,7 @@ fn ramp_edges(rot: &[Vec<P2>], outer_only: bool) -> Vec<Vec<P2>> {
         .filter(|(i, r)| {
             let p = r[0];
             let inside = rot.iter().enumerate().filter(|(j, o)| j != i && point_in_ring(p, o)).count();
-            inside % 2 == 0
+            inside % 2 == 1
         })
         .map(|(_, r)| r.clone())
         .collect()
@@ -643,8 +644,8 @@ fn thin_ring(pts: &[P2], tol: f64) -> Vec<P2> {
 
 /// Offset fill (type 2, "Generating offset fills...", CutBuilder::RasterizeShapes 0x100bc828c;
 /// the path itself comes from the external acclplanner library): outlines shrunk by the line
-/// interval, the first half an interval inside the edge (estimated), cut from the innermost
-/// loop outwards like the editor's spiral picture (estimated).
+/// interval, the first half an interval inside the edge (estimated), cut from the outside in,
+/// loop after loop towards the middle (the person, 4 December 2026).
 pub fn offset_fill_loops(rings: &[Polyline], interval: f64) -> Vec<Polyline> {
     let interval = interval.max(0.01);
     let mut loops: Vec<Vec<Polyline>> = Vec::new();
@@ -667,7 +668,7 @@ pub fn offset_fill_loops(rings: &[Polyline], interval: f64) -> Vec<Polyline> {
         cur = ring;
         d = interval;
     }
-    loops.into_iter().rev().flatten().collect()
+    loops.into_iter().flatten().collect()
 }
 
 fn offset_fill(rings: &[Polyline], cs: &CutSetting, moves: &mut Vec<Move>, layer: usize, pos: &mut P2) {
@@ -718,7 +719,12 @@ fn sample_image(shape: &Shape, gray: &[u8], x: f64, y: f64) -> Option<f64> {
     let u = (l[0] / w + 0.5) * *px_w as f64;
     let v = (0.5 - l[1] / h) * *px_h as f64;
     if u >= 0.0 && v >= 0.0 && (u as u32) < *px_w && (v as u32) < *px_h {
-        Some(gray[(v as u32 * px_w + u as u32) as usize] as f64 / 255.0)
+        let i = (v as u32 * px_w + u as u32) as usize;
+        // a transparent pixel is off the picture: never burned, also with Negativo
+        if shape.image_alpha().is_some_and(|a| a[i] < crate::model::SOLID_ALPHA) {
+            return None;
+        }
+        Some(gray[i] as f64 / 255.0)
     } else {
         None
     }
@@ -772,13 +778,14 @@ fn image_lines(doc: &Document, shapes: &[&Shape], cs: &CutSetting, pass: u32, pa
         return;
     }
     if !cs.pass_through && cs.image_mode == ImageMode::Slice3D {
-        // 3D Slice: pass k of n burns, at full power, every point darker than k/n, so the darkest
-        // grey is burned on every pass and goes deepest (one depth level per pass)
-        // `pass` counts from 0 here
-        let cut = pass as f64 / passes.max(1) as f64;
+        // 3D Slice: pass k burns, at full power, every point whose brightness (0 black – 255
+        // white) is at most slice_threshold(k, n), so darker greys get more passes and go deeper
+        // (`pass` counts from 0 here; Immagine negativa has already turned the grey round)
+        let thr = slice_threshold(pass as usize, passes as usize) as f64;
         for v in grid.iter_mut() {
             if *v >= 0.0 {
-                *v = if *v > cut + 0.004 { 1.0 } else { 0.0 };
+                let brightness = ((1.0 - v.clamp(0.0, 1.0)) * 255.0).round();
+                *v = if brightness <= thr { 1.0 } else { 0.0 };
             }
         }
     }
@@ -857,6 +864,18 @@ fn image_lines(doc: &Document, shapes: &[&Shape], cs: &CutSetting, pass: u32, pa
         if cs.bidir {
             forward = !forward;
         }
+    }
+}
+
+/// 3D Slice (the person, 4 December 2026): the brightest grey pass `k` of `n` burns (0-based).
+/// 256 passes give one grey level each: ≤ 255, ≤ 254 … ≤ 0. Fewer passes group the levels
+/// (128: ≤ 254, ≤ 252 …). More than 256 repeat levels, spread evenly, to burn deeper.
+pub fn slice_threshold(k: usize, n: usize) -> u8 {
+    let n = n.max(1);
+    if n <= 256 {
+        (256.0 - (k + 1) as f64 * 256.0 / n as f64).floor().clamp(0.0, 255.0) as u8
+    } else {
+        255 - ((k.min(n - 1) * 256) / n) as u8
     }
 }
 
@@ -1180,6 +1199,23 @@ fn point_at(pts: &[P2], mut s: f64) -> P2 {
     *pts.last().unwrap()
 }
 
+/// "Modalità punto" on a Line layer (the person, 4 December 2026; DSP controllers): instead of
+/// cutting, the head stops every `dot_spacing` mm along the path and fires for `dot_time_ms`
+/// at the maximum power. A closed path doesn't get its first dot twice.
+fn line_dots(path: &[P2], closed: bool, cs: &CutSetting, layer: usize, moves: &mut Vec<Move>) {
+    let spacing = cs.dot_spacing.max(0.01);
+    let us = (cs.dot_time_ms.max(0.0) * 1000.0).round() as u32;
+    let len = poly_len(path);
+    let mut pts: Vec<P2> = (0..=((len / spacing + 1e-9).floor() as usize)).map(|k| point_at(path, k as f64 * spacing)).collect();
+    if closed && pts.len() > 1 && dist(pts[0], *pts.last().unwrap()) < 1e-6 {
+        pts.pop();
+    }
+    moves.push(Move { kind: MoveKind::Rapid, to: pts[0], power: 0.0, speed: cs.speed, layer });
+    for p in pts {
+        moves.push(Move { kind: MoveKind::Dot { us }, to: p, power: cs.max_power, speed: cs.speed, layer });
+    }
+}
+
 fn poly_len(pts: &[P2]) -> f64 {
     pts.windows(2).map(|w| dist(w[0], w[1])).sum()
 }
@@ -1341,6 +1377,10 @@ fn line_path(pl: &Polyline, rings: &[Polyline], cs: &CutSetting, layer: usize, m
         moves.push(Move { kind, to, power, speed: cs.speed, layer });
     };
 
+    if cs.line_dot {
+        line_dots(&path, pl.closed, cs, layer, moves);
+        return;
+    }
     let d0 = unit(sub(path[1.min(path.len() - 1)], path[0]));
     let mut start = path[0];
     let mut lead_in_pts = Vec::new();
@@ -1961,12 +2001,18 @@ mod tests {
         // flood fill: two separate columns become two regions
         let lines = vec![(0.0, vec![(0.0, 1.0), (5.0, 6.0)]), (1.0, vec![(0.0, 1.0), (5.0, 6.0)])];
         assert_eq!(flood_regions(&lines).len(), 2);
-        // offset fill: a 10 mm square at 1 mm interval gives 5 loops, innermost first
+        // offset fill: a 10 mm square at 1 mm interval gives 5 loops, outermost first
         let sq = Polyline { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], closed: true };
-        let loops = offset_fill_loops(&[sq], 1.0);
+        let loops = offset_fill_loops(&[sq.clone()], 1.0);
         assert_eq!(loops.len(), 5);
         let w = |p: &Polyline| p.pts.iter().map(|q| q[0]).fold(f64::MIN, f64::max) - p.pts.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
-        assert!(w(&loops[0]) < w(&loops[4]));
+        assert!(w(&loops[0]) > w(&loops[4]));
+        // ramp: without "Rampa esterna" only the hole's edge ramps; with it the outer edge too
+        let hole: Vec<P2> = vec![[4.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]];
+        let rings = vec![sq.pts.clone(), hole.clone()];
+        assert_eq!(ramp_edges(&rings, false), vec![hole]);
+        assert_eq!(ramp_edges(&rings, true).len(), 2);
+        assert!(ramp_edges(&[sq.pts.clone()], false).is_empty());
         // grouping: two shapes filled one by one give two sets
         let mut doc = Document::default();
         doc.add_shape(Shape::new(0, Geometry::Rect { w: 10.0, h: 10.0, radius: 0.0 }, 0, 10.0, 10.0));
@@ -2015,6 +2061,28 @@ mod tests {
         let job = plan(&doc, &[], &opts);
         let first = job.moves.iter().find(|m| m.kind == MoveKind::Cut).unwrap();
         assert!(first.to[0] > 100.0, "first cut at {:?}", first.to);
+    }
+
+    /// A transparent pixel is never burned, also with Negativo: the clear half of a picture
+    /// stays empty.
+    #[test]
+    fn transparent_pixels_are_not_burned() {
+        for negative in [false, true] {
+            let mut doc = Document::default();
+            doc.layers[0].mode = CutMode::Image;
+            doc.layers[0].interval = 1.0;
+            doc.layers[0].overscan = false;
+            doc.layers[0].image_mode = ImageMode::Threshold;
+            doc.layers[0].bidir = false;
+            doc.layers[0].negative = negative;
+            let gray = vec![if negative { 255 } else { 0 }; 8];
+            let id = doc.add_shape(Shape::new(0, Geometry::Image { w: 8.0, h: 1.0, px_w: 8, px_h: 1, gray }, 0, 4.0, 0.5));
+            // the right half is clear
+            doc.find_mut(id).unwrap().alpha = Some(vec![255, 255, 255, 255, 0, 0, 0, 0]);
+            let opts = JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
+            let job = plan(&doc, &[], &opts);
+            assert!((cut_len(&job, MoveKind::Cut) - 4.0).abs() < 1e-6, "negative {negative}");
+        }
     }
 
     /// A picture's own settings change what is engraved, its pixels stay: brightness +100 turns
@@ -2178,8 +2246,48 @@ mod tests {
             }
             lens.push(d);
         }
+        // brightness 255, 175, 105, 45 against the thresholds 192, 128, 64, 0: the black
+        // pixel burns on every pass, the lighter greys on fewer
         assert_eq!(lens.len(), 4);
-        assert!(lens[0] > lens[1] && lens[1] > lens[2] && lens[2] > lens[3] && lens[3] > 0.5, "lens {lens:?}");
+        assert!(lens[0] > lens[1] && lens[1] > lens[2] && (lens[2] - lens[3]).abs() < 1e-6 && lens[3] > 0.5, "lens {lens:?}");
+    }
+
+    /// The person's grey levels: one per pass at 256, grouped below, repeated above.
+    #[test]
+    fn slice_levels() {
+        assert_eq!(slice_threshold(0, 256), 255);
+        assert_eq!(slice_threshold(1, 256), 254);
+        assert_eq!(slice_threshold(255, 256), 0);
+        assert_eq!(slice_threshold(0, 128), 254);
+        assert_eq!(slice_threshold(1, 128), 252);
+        assert_eq!(slice_threshold(127, 128), 0);
+        assert_eq!(slice_threshold(0, 512), 255);
+        assert_eq!(slice_threshold(1, 512), 255);
+        assert_eq!(slice_threshold(2, 512), 254);
+        assert_eq!(slice_threshold(511, 512), 0);
+    }
+
+    /// Dot Mode on a Line layer: a 10 mm line at 1 mm spacing is 11 dots, a closed square of 40 mm
+    /// is 40 (the start isn't burned twice), each lasting the dot time.
+    #[test]
+    fn line_dot_mode() {
+        let mut cs = CutSetting::default();
+        cs.line_dot = true;
+        cs.dot_spacing = 1.0;
+        cs.dot_time_ms = 2.0;
+        let mut moves = Vec::new();
+        line_path(&Polyline { pts: vec![[0.0, 0.0], [10.0, 0.0]], closed: false }, &[], &cs, 0, &[], &mut moves);
+        let dots: Vec<u32> = moves.iter().filter_map(|m| if let MoveKind::Dot { us } = m.kind { Some(us) } else { None }).collect();
+        assert_eq!(dots.len(), 11);
+        assert!(dots.iter().all(|&u| u == 2000));
+        assert!(!moves.iter().any(|m| m.kind == MoveKind::Cut));
+        let mut moves = Vec::new();
+        let sq = Polyline { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], closed: true };
+        line_path(&sq, &[sq.clone()], &cs, 0, &[], &mut moves);
+        assert_eq!(moves.iter().filter(|m| matches!(m.kind, MoveKind::Dot { .. })).count(), 40);
+        // the defaults the person gave
+        let d = CutSetting::default();
+        assert_eq!((d.dot_time_ms, d.dot_spacing, d.perf_len, d.perf_skip), (0.0, 0.1, 0.1, 0.1));
     }
 }
 

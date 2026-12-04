@@ -36,12 +36,12 @@ fn docks() -> Vec<(&'static str, &'static str, fn(&mut crate::prefs::Shown) -> &
         ("dock_console", tr("Console"), |s| &mut s.console, Some(RightTab::Console)),
         ("dock_shape", tr("Proprietà forma"), |s| &mut s.shape, Some(RightTab::Shape)),
         ("dock_vartext", tr("Testo variabile"), |s| &mut s.var_text, Some(RightTab::VarText)),
+        ("dock_art", tr("Libreria artistica"), |s| &mut s.art, None),
     ]
 }
 
 /// The original's panels RayEtch doesn't have yet: listed greyed out, in the original's order.
-const NOT_YET: [(&str, &str); 5] = [
-    ("dock_art", "Libreria artistica"),
+const NOT_YET: [(&str, &str); 4] = [
     ("dock_camera_pnc", "Telecamera Stampa e taglia (Labs)"),
     ("dock_cameras", "Telecamere/Sovrapposizioni"),
     ("dock_files", "Elenco file"),

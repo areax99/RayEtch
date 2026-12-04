@@ -118,7 +118,7 @@ fn image_mode_blurb(m: ImageMode) -> &'static str {
         ImageMode::Sketch => tr("Schizzo: tiene i contorni e lascia il resto vuoto, come un disegno a matita."),
         ImageMode::Grayscale => tr("Scala di grigi: la potenza segue la luminosità, senza puntini. Serve un controller che regoli la potenza lungo la linea."),
         ImageMode::Dot => tr("Modalità punto: si ferma su ogni punto e accende il laser a potenza costante, per un tempo che segue i grigi. Simile alla scala di grigi, più lento, ma con risultati eccellenti."),
-        ImageMode::Slice3D => tr("Spaccato 3D: per incisioni profonde da un'immagine in rilievo 3D in scala di grigi. Ogni passaggio incide una fetta: più scuro è il grigio, più passaggi lo incidono."),
+        ImageMode::Slice3D => tr("Spaccato 3D: per incisioni profonde da un'immagine in rilievo 3D in scala di grigi. Ogni passaggio incide una fetta: più scuro è il grigio, più passaggi lo incidono. Con 256 passaggi ogni livello di grigio ha il suo; con meno i livelli si raggruppano, con di più si ripetono per scavare più a fondo."),
     }
 }
 
@@ -1240,7 +1240,7 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                         }
                     })
                     .response
-                    .on_hover_text(tr("Testo variabile: il testo è un modello che RayEtch riempie da solo a ogni lavoro.\nData/Ora: la data e l'ora attuali (es. dd/MM/yyyy hh:mm; il testo fisso va tra apici, es. 'Lotto' dd/MM).\nNumero di serie: un numero che cresce a ogni lavoro (es. 000d → 0001, 0002…).\nUnione/CSV: una colonna della riga attuale di un file CSV (%0 la prima, %1 la seconda…).\nContatore e file CSV si impostano nella scheda Testo variabile."));
+                    .on_hover_text(tr("Testo variabile: il testo è un modello che RayEtch riempie da solo a ogni lavoro.\nData/Ora: la data e l'ora attuali (es. dd/MM/yyyy hh:mm; il testo fisso va tra apici, es. 'Lotto' dd/MM).\nNumero di serie: un numero che cresce a ogni lavoro (es. 0dddd → 0001, 0002…).\nUnione/CSV: una colonna della riga attuale di un file CSV (%0 la prima, %1 la seconda…).\nContatore e file CSV si impostano nella scheda Testo variabile."));
                     // a text that isn't a pattern for the chosen type yet gets one to start from, so its
                     // letters aren't read as codes ("RayEtch" would turn into numbers with Data/Ora)
                     if st.eval != before && !crate::vartext::looks_like_pattern(&app.new_text, st.eval) {
@@ -3018,7 +3018,7 @@ fn fill_editor(ui: &mut egui::Ui, cs: &mut CutSetting, tab: u8) -> bool {
             ui.end_row();
             ui.label("");
             ui.add_enabled_ui(cs.ramp_length > 0.0, |ui| {
-                changed |= switch(ui, &mut cs.ramp_outer, tr("Bordo esterno rampa")).on_hover_text(tr("Rampa solo sui bordi esterni, non sui fori")).changed();
+                changed |= switch(ui, &mut cs.ramp_outer, tr("Bordo esterno rampa")).on_hover_text(tr("Applica la rampa anche ai bordi esterni, non solo a quelli interni (per i timbri di solito si lascia spenta)")).changed();
             });
             ui.end_row();
         });
@@ -3295,8 +3295,11 @@ fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: Lay
                         // window keeps its size when the mode changes (the person's request)
                         let dot = cs.image_mode == ImageMode::Dot && !cs.pass_through;
                         ui.add_enabled(dot, egui::Label::new(tr("Tempo punto (ms)")));
-                        changed |= ui.add_enabled(dot, dv(&mut cs.dot_time_ms).speed(0.05).range(0.01..=1000.0).min_decimals(2).max_decimals(2))
+                        changed |= ui.add_enabled(dot, dv(&mut cs.dot_time_ms).speed(0.05).range(0.0..=1000.0).min_decimals(2).max_decimals(2))
                             .on_hover_text(tr("Quanto resta acceso il laser su un punto nero; i grigi più chiari restano accesi meno")).changed();
+                        if dot && cs.dot_time_ms <= 0.0 {
+                            ui.label(egui::RichText::new("⚠").color(Color32::from_rgb(240, 180, 40))).on_hover_text(tr("Con tempo punto 0 ms il laser non si accende: imposta un tempo."));
+                        }
                         ui.end_row();
 
                         right_label(ui, tr("Angolo di mezzitoni"));
@@ -3548,6 +3551,19 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
                             changed |= ui.add_enabled(cs.perforate, dv(&mut cs.perf_len).speed(0.01).range(0.01..=100.0).max_decimals(2)).changed();
                             ui.label(tr("Salta"));
                             changed |= ui.add_enabled(cs.perforate, dv(&mut cs.perf_skip).speed(0.01).range(0.01..=100.0).max_decimals(2)).changed();
+                        });
+                        ui.end_row();
+                        // Dot Mode for DSP controllers (the person): stop and fire every spacing
+                        ui.label(tr("Modalità punto")).on_hover_text(tr("Il laser si ferma a ogni spaziatura lungo il tracciato e spara per il tempo del punto, invece di tagliare di continuo (controller DSP). Per una linea tratteggiata senza fermare la testa usa la Modalità perforazione."));
+                        ui.horizontal(|ui| {
+                            changed |= switch(ui, &mut cs.line_dot, "").changed();
+                            ui.label(tr("Tempo punto (ms)"));
+                            changed |= ui.add_enabled(cs.line_dot, dv(&mut cs.dot_time_ms).speed(0.05).range(0.0..=1000.0).max_decimals(2)).changed();
+                            ui.label(tr("Spaziatura punti (mm)"));
+                            changed |= ui.add_enabled(cs.line_dot, dv(&mut cs.dot_spacing).speed(0.005).range(0.01..=5.0).max_decimals(3)).changed();
+                            if cs.line_dot && cs.dot_time_ms <= 0.0 {
+                                ui.label(egui::RichText::new("⚠").color(Color32::from_rgb(240, 180, 40))).on_hover_text(tr("Con tempo punto 0 ms il laser non si accende: imposta un tempo."));
+                            }
                         });
                         ui.end_row();
                     } else {

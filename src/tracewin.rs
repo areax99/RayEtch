@@ -55,11 +55,12 @@ impl Default for TraceParams {
     }
 }
 
-/// A grey picture to trace: `w` × `h` pixels.
+/// A grey picture to trace: `w` × `h` pixels, and its transparency when it has one.
 struct Gray {
     w: usize,
     h: usize,
     px: Vec<u8>,
+    alpha: Option<Vec<u8>>,
 }
 
 impl Gray {
@@ -67,25 +68,30 @@ impl Gray {
     fn shrunk(&self, max: usize) -> (Gray, f64) {
         let f = ((self.w * self.h) as f64 / max as f64).sqrt().max(1.0);
         if f <= 1.0 {
-            return (Gray { w: self.w, h: self.h, px: self.px.clone() }, 1.0);
+            return (Gray { w: self.w, h: self.h, px: self.px.clone(), alpha: self.alpha.clone() }, 1.0);
         }
         let (nw, nh) = (((self.w as f64 / f).round() as usize).max(1), ((self.h as f64 / f).round() as usize).max(1));
         let mut px = Vec::with_capacity(nw * nh);
+        let mut alpha: Option<Vec<u8>> = self.alpha.as_ref().map(|_| Vec::with_capacity(nw * nh));
         for y in 0..nh {
             let (y0, y1) = ((y as f64 * f) as usize, (((y + 1) as f64 * f) as usize).clamp(1, self.h));
             for x in 0..nw {
                 let (x0, x1) = ((x as f64 * f) as usize, (((x + 1) as f64 * f) as usize).clamp(1, self.w));
-                let (mut sum, mut n) = (0u32, 0u32);
+                let (mut sum, mut asum, mut n) = (0u32, 0u32, 0u32);
                 for yy in y0..y1.max(y0 + 1).min(self.h) {
                     for xx in x0..x1.max(x0 + 1).min(self.w) {
                         sum += self.px[yy * self.w + xx] as u32;
+                        asum += self.alpha.as_ref().map_or(255, |a| a[yy * self.w + xx] as u32);
                         n += 1;
                     }
                 }
                 px.push((sum / n.max(1)) as u8);
+                if let Some(a) = alpha.as_mut() {
+                    a.push((asum / n.max(1)) as u8);
+                }
             }
         }
-        (Gray { w: nw, h: nh, px }, self.w as f64 / nw as f64)
+        (Gray { w: nw, h: nh, px, alpha }, self.w as f64 / nw as f64)
     }
 }
 
@@ -105,7 +111,11 @@ fn mask(g: &Gray, p: &TraceParams, limit: Option<Rect>) -> Vec<bool> {
             }
             let v = g.px[y * w + x];
             m[y * w + x] = if p.transparency {
-                v < BACKGROUND
+                // the picture's own transparency when it has one, else what isn't white background
+                match &g.alpha {
+                    Some(a) => a[y * w + x] >= crate::model::SOLID_ALPHA,
+                    None => v < BACKGROUND,
+                }
             } else if let Some(l) = &local {
                 (v as f64) < l[y * w + x] - margin && v < BACKGROUND
             } else {
@@ -336,7 +346,7 @@ impl TraceWin {
 
 fn picture(s: &Shape) -> Option<Gray> {
     let Geometry::Image { px_w, px_h, .. } = &s.geom else { return None };
-    Some(Gray { w: *px_w as usize, h: *px_h as usize, px: s.shown_gray().into_owned() })
+    Some(Gray { w: *px_w as usize, h: *px_h as usize, px: s.shown_gray().into_owned(), alpha: s.image_alpha().map(|a| a.to_vec()) })
 }
 
 /// Trace the picture with these settings and add the lines as one shape on the current layer,
@@ -547,7 +557,7 @@ mod tests {
                 }
             }
         }
-        Gray { w, h, px }
+        Gray { w, h, px, alpha: None }
     }
 
     #[test]
@@ -563,6 +573,18 @@ mod tests {
         let pts: Vec<&(f64, f64)> = c.iter().flat_map(|l| l.pts.iter()).collect();
         let mean: f64 = pts.iter().map(|(x, y)| ((x - 20.0).powi(2) + (y - 20.0).powi(2)).sqrt()).sum::<f64>() / pts.len() as f64;
         assert!((mean - 12.5).abs() < 1.5, "mean radius {mean}");
+    }
+
+    /// With a transparency, Traccia trasparenza follows it: a solid white square on a clear
+    /// background is traced although it is as white as the background.
+    #[test]
+    fn transparency_follows_the_alpha() {
+        let (w, h) = (20usize, 20usize);
+        let px = vec![255u8; w * h];
+        let alpha: Vec<u8> = (0..w * h).map(|i| if (5..15).contains(&(i % w)) && (5..15).contains(&(i / w)) { 255 } else { 0 }).collect();
+        let g = Gray { w, h, px, alpha: Some(alpha) };
+        let t = trace(&g, &TraceParams { transparency: true, smoothing: 0.0, ..Default::default() }, None);
+        assert_eq!(t.len(), 1);
     }
 
     #[test]
