@@ -3967,6 +3967,10 @@ fn updates_window(app: &mut RayEtch, ctx: &egui::Context) {
                 });
                 if let (Some(_), Some((path, admin, elsewhere))) = (&r.asset, crate::update::install_info()) {
                     let dim = crate::theme::p().text_dim;
+                    if crate::update::translocated() {
+                        // macOS runs a downloaded copy from a hidden read-only folder: it can't be replaced
+                        ui.label(egui::RichText::new(tr("RayEtch è aperto dalla cartella in cui è stato scaricato, e macOS non permette di sostituire quella copia nemmeno con la password. L'aggiornamento va nella cartella Applicazioni: da lì in poi apri RayEtch da Applicazioni.")).small().color(dim));
+                    }
                     if elsewhere {
                         ui.label(egui::RichText::new(crate::i18n::trf("Verrà installata in {} e aperta da lì.", &[&path.display()])).small().color(dim));
                     }

@@ -161,12 +161,35 @@ fn install_target() -> Result<Target, String> {
         if exe.components().any(|c| c.as_os_str() == "target") || (cfg!(target_os = "macos") && bundle.is_none()) {
             standard_install()?
         } else if cfg!(target_os = "macos") {
-            bundle.unwrap()
+            let bundle = bundle.unwrap();
+            if cannot_replace(&bundle) { standard_install()? } else { bundle }
         } else {
             exe
         }
     };
     Ok(Target { admin: !writable(path.parent().ok_or("no parent folder")?), path })
+}
+
+/// A Mac copy that can't be replaced even with the administrator password (the person: the
+/// password was asked and the update didn't happen):
+/// - a copy downloaded with a browser and opened where it was unpacked (Download) still carries
+///   the quarantine flag, so macOS runs it from a hidden read-only copy (App Translocation,
+///   …/AppTranslocation/<id>/d/RayEtch.app);
+/// - a copy run from a disk image (/Volumes/…), which is read-only too.
+/// The update then goes to /Applications, where RayEtch normally lives, and opens from there.
+fn cannot_replace(bundle: &std::path::Path) -> bool {
+    let translocated = bundle.components().any(|c| c.as_os_str() == "AppTranslocation");
+    let disk_image = bundle.starts_with("/Volumes") && !bundle.parent().is_some_and(writable);
+    translocated || disk_image
+}
+
+/// Whether this copy runs from macOS's hidden read-only copy (see cannot_replace): the Updates
+/// window then says why the update goes to Applications.
+pub fn translocated() -> bool {
+    // RAYETCH_TRANSLOCATED=1 (for testing): show the window as such a copy sees it
+    std::env::var_os("RAYETCH_TRANSLOCATED").is_some()
+        || cfg!(target_os = "macos")
+        && std::env::current_exe().ok().is_some_and(|e| e.canonicalize().unwrap_or(e).components().any(|c| c.as_os_str() == "AppTranslocation"))
 }
 
 /// The usual home of an installed RayEtch: /Applications on a Mac (~/Applications when the
@@ -206,6 +229,16 @@ fn download(url: &str, file: &std::path::Path) -> Result<(), String> {
 /// A running program can be renamed on every system, so no helper process is needed.
 fn install_archive(file: &std::path::Path, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
     install_archive_to(file, dir, install_target()?)
+}
+
+#[cfg(test)]
+mod translocation_tests {
+    /// A copy macOS runs from its hidden read-only folder isn't replaced in place.
+    #[test]
+    fn translocated_copy_is_not_replaced() {
+        assert!(super::cannot_replace(std::path::Path::new("/private/var/folders/ab/xyz/T/AppTranslocation/1F2E-77/d/RayEtch.app")));
+        assert!(!super::cannot_replace(std::path::Path::new("/Applications/RayEtch.app")));
+    }
 }
 
 #[cfg(test)]
