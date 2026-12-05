@@ -4,6 +4,7 @@ const section=document.querySelector('#downloads'); if(!section)return;
 const it=document.documentElement.lang==='it';
 const repo='https://github.com/areax99/RayEtch';
 const status=document.querySelector('#release-status');
+const fallbackName=document.querySelector('#release-name').textContent.trim();
 const groups=['windows','macos','linux'];
 const arch=name=>/universal/i.test(name)?(it?'Universal (Apple Silicon + Intel)':'Universal (Apple Silicon + Intel)'):/aarch64|arm64/i.test(name)?'ARM64':/x86_64|amd64|x64/i.test(name)?'x86-64':null;
 const device = detectDesktop(navigator);
@@ -148,7 +149,7 @@ try{
   }
  }
  status.textContent=it?'Versione aggiornata tramite GitHub.':'Release information updated from GitHub.';
-}catch(e){status.textContent=it?'Aggiornamento automatico non disponibile. Sono mostrati i collegamenti verificati della Beta 4; consulta tutte le release per le versioni più recenti.':'Automatic update unavailable. Verified Beta 4 links are shown; check all releases for newer builds.';}
+}catch(e){status.textContent=it?'Aggiornamento automatico non disponibile. Sono mostrati i collegamenti per '+fallbackName+'; consulta tutte le release per le versioni più recenti.':'Automatic update unavailable. Showing links for '+fallbackName+'; check all releases for newer builds.';}
 const desktop = await device;
 const button = document.querySelector('.hero a.btn[href="#downloads"]');
 if (button && desktop) {
