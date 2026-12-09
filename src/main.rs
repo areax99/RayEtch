@@ -32,6 +32,7 @@ mod fileicon;
 mod formats;
 mod gcode;
 mod i18n;
+mod i18n_zh;
 mod imageproc;
 mod icons;
 mod import;

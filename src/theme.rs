@@ -412,7 +412,43 @@ pub fn use_system_fonts(ctx: &egui::Context) {
             fonts.families.entry(family).or_default().insert(0, name.to_owned());
         }
     }
+    // Chinese (the person added zh-Hans): the system's CJK font goes last in both families, so
+    // the interface keeps its own font and only the ideographs come from it
+    if let Some(bytes) = cjk_font_files().iter().find_map(|f| std::fs::read(f).ok()) {
+        // its ideographs sit higher than the Latin text beside them: moved down to share a line
+        let tweak = egui::FontTweak { y_offset_factor: CJK_Y_OFFSET, ..Default::default() };
+        fonts.font_data.insert("system-cjk".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes).tweak(tweak)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push("system-cjk".to_owned());
+        }
+    }
     ctx.set_fonts(fonts);
+}
+
+/// How far the Chinese font is moved down, as a share of the text height (RayEtch's own, matched
+/// by eye on the macOS screenshots).
+const CJK_Y_OFFSET: f32 = 0.12;
+
+/// A font with Simplified Chinese on each system: Hiragino Sans GB or STHeiti on macOS, Microsoft
+/// YaHei or SimHei on Windows, whatever fontconfig picks for zh-cn on Linux (Noto Sans CJK…).
+fn cjk_font_files() -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        vec!["/System/Library/Fonts/Hiragino Sans GB.ttc".into(), "/System/Library/Fonts/STHeiti Light.ttc".into(), "/System/Library/Fonts/STHeiti Medium.ttc".into()]
+    } else if cfg!(windows) {
+        let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        vec![format!("{dir}\\Fonts\\msyh.ttc"), format!("{dir}\\Fonts\\simhei.ttf"), format!("{dir}\\Fonts\\simsun.ttc")]
+    } else {
+        let mut v: Vec<String> = std::process::Command::new("fc-match")
+            .args(["-f", "%{file}", "sans-serif:lang=zh-cn"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|f| !f.is_empty())
+            .into_iter()
+            .collect();
+        v.extend(["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"].map(String::from));
+        v
+    }
 }
 
 fn system_font_files() -> (Vec<String>, Vec<String>) {

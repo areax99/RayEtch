@@ -1,6 +1,6 @@
 # RayEtch
 
-[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
+[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md)
 
 <p align="center"><img src="assets/rayetch-workspace.png" alt="Espacio de trabajo de RayEtch" width="100%"></p>
 
@@ -22,7 +22,7 @@ Desarrollada en **Rust**.
 - **Vista previa:** trayectorias animadas, desplazamientos sin grabado, visualización de la potencia y estimación de los tiempos de procesamiento.
 - **Control del láser:** conexión serie con controladores GRBL, GRBL-M3 y grblHAL; búsqueda de dispositivos, configuración manual, movimientos manuales, encuadre e inicio, pausa y detención del trabajo.
 - **Herramientas de calibración:** cuadrículas de prueba de materiales y pruebas del intervalo de barrido.
-- **Idiomas:** inglés, italiano, español, francés y alemán.
+- **Idiomas:** inglés, italiano, español, francés, alemán y chino simplificado.
 
 ## Compilar desde el código fuente
 

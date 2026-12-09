@@ -11,7 +11,7 @@ A familiar, LightBurn-style workflow: design, organize layers, set power and spe
 
 ⬇️ **[Download the latest beta](https://github.com/areax99/RayEtch/releases)** · 🌐 [Website](https://areax99.github.io/RayEtch/) · 🐞 [Report a bug](https://github.com/areax99/RayEtch/issues)
 
-[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
+[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md)
 
 <p align="center">
   <img src="assets/rayetch-workspace.png" alt="RayEtch workspace with the drawing canvas, cuts/layers panel, laser controls and color layer palette" width="100%">
@@ -33,7 +33,7 @@ A familiar, LightBurn-style workflow: design, organize layers, set power and spe
 - **Job preview:** animated toolpaths, travel moves, power shading, and estimated processing times.
 - **Laser control:** serial connection to GRBL, GRBL-M3, and grblHAL controllers; device discovery, manual configuration, jogging, framing, and job start, pause, and stop.
 - **Calibration tools:** material test grids and scan interval tests.
-- **Languages:** English, Italian, Spanish, French, and German.
+- **Languages:** English, Italian, Spanish, French, German, and Simplified Chinese.
 
 ## Installation
 

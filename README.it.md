@@ -1,6 +1,6 @@
 # RayEtch
 
-[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
+[English](README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md)
 
 <p align="center"><img src="assets/rayetch-workspace.png" alt="Area di lavoro di RayEtch" width="100%"></p>
 
@@ -22,7 +22,7 @@ Sviluppata in **Rust**.
 - **Anteprima del lavoro:** percorsi animati, spostamenti a vuoto, visualizzazione della potenza e stima dei tempi di lavorazione.
 - **Controllo laser:** collegamento seriale a controller GRBL, GRBL-M3 e grblHAL; ricerca delle periferiche, configurazione manuale, spostamenti manuali, inquadratura e avvio, pausa e arresto del lavoro.
 - **Strumenti di calibrazione:** griglie di test dei materiali e test dell'intervallo di scansione.
-- **Lingue:** inglese, italiano, spagnolo, francese e tedesco.
+- **Lingue:** inglese, italiano, spagnolo, francese, tedesco e cinese semplificato.
 
 ## Compilare dai sorgenti
 

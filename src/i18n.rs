@@ -12,9 +12,11 @@ pub enum Lang {
     Es = 2,
     De = 3,
     Fr = 4,
+    /// Simplified Chinese (zh-Hans), the person asked; its texts live in i18n_zh.rs
+    Zh = 5,
 }
 
-pub const ALL: [Lang; 5] = [Lang::It, Lang::En, Lang::Es, Lang::De, Lang::Fr];
+pub const ALL: [Lang; 6] = [Lang::It, Lang::En, Lang::Es, Lang::De, Lang::Fr, Lang::Zh];
 
 impl Lang {
     pub fn code(self) -> &'static str {
@@ -24,6 +26,7 @@ impl Lang {
             Lang::Es => "es",
             Lang::De => "de",
             Lang::Fr => "fr",
+            Lang::Zh => "zh",
         }
     }
     /// The language's own name, shown the same in every language.
@@ -34,6 +37,7 @@ impl Lang {
             Lang::Es => "Español",
             Lang::De => "Deutsch",
             Lang::Fr => "Français",
+            Lang::Zh => "简体中文",
         }
     }
     pub fn from_code(c: &str) -> Option<Lang> {
@@ -206,6 +210,7 @@ pub fn cancel() -> &'static str {
         Lang::Es => "Cancelar",
         Lang::De => "Abbrechen",
         Lang::Fr => "Annuler",
+        Lang::Zh => "取消",
     }
 }
 
@@ -215,7 +220,16 @@ pub fn tr(it: &'static str) -> &'static str {
     if l == Lang::It {
         return it;
     }
+    if l == Lang::Zh {
+        // a text without Chinese yet falls back to English
+        return zh_table().get(it).copied().or_else(|| table().get(it).map(|t| t[0])).unwrap_or(it);
+    }
     table().get(it).map(|t| t[l as usize - 1]).unwrap_or(it)
+}
+
+fn zh_table() -> &'static HashMap<&'static str, &'static str> {
+    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    T.get_or_init(|| crate::i18n_zh::ZH.iter().copied().collect())
 }
 
 /// Translate a text with `{}` placeholders, filled in order.
@@ -1968,6 +1982,18 @@ mod tests {
             }
         }
         assert!(checked > 1000, "only {checked} texts found");
+        // every text has its Chinese too, and the Chinese table holds nothing else
+        let zh: std::collections::HashSet<&str> = crate::i18n_zh::ZH.iter().map(|(k, _)| *k).collect();
+        for k in &keys {
+            if !zh.contains(k) {
+                missing.insert(format!("zh: {k}"));
+            }
+        }
+        for k in &zh {
+            if !keys.contains(k) {
+                missing.insert(format!("zh, not in the table: {k}"));
+            }
+        }
         assert!(missing.is_empty(), "untranslated texts:\n{}", missing.into_iter().collect::<Vec<_>>().join("\n"));
     }
 
@@ -1979,5 +2005,14 @@ mod tests {
         set(Lang::It);
         assert_eq!(tr("Salva"), "Salva");
         assert_eq!(Lang::from_code("fr-CA"), Some(Lang::Fr));
+        // Simplified Chinese, whatever form the system gives its code in
+        for c in ["zh-Hans", "zh-Hans-CN", "zh_CN", "zh"] {
+            assert_eq!(Lang::from_code(c), Some(Lang::Zh), "{c}");
+        }
+        set(Lang::Zh);
+        assert_eq!(tr("Salva"), "保存");
+        assert_eq!(trf("Raggruppati {} oggetti", &[&3]), "已将 3 个对象分组");
+        assert_eq!(cancel(), "取消");
+        set(Lang::It);
     }
 }
