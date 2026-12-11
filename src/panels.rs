@@ -1014,15 +1014,19 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             }
             // a typed value counts on Enter / leaving the box, a dragged one when the drag ends
             let committed = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
+            // PosX, PosY, Larghezza and Altezza take a typed number when the box is left (Enter, Tab
+            // or a click elsewhere), dragging still moves live. Applied while typing, "150" went
+            // through 1 and 15 mm, each its own undo step, so Annulla only went back one digit
+            // (the person, with a picture, 11 December 2026)
             if shown.numeric {
                 ui.add_enabled_ui(has, |ui| {
                     ui.spacing_mut().item_spacing.x = NB_SPACING;
                     nb_grid("pos").show(ui, |ui| {
                         nb_label(ui, "PosX");
-                        let rx = nb_field(ui, 100.0, crate::i18n::dv(&mut x).speed(0.1).fixed_decimals(3).suffix(" mm"));
+                        let rx = nb_field(ui, 100.0, crate::i18n::dv(&mut x).speed(0.1).fixed_decimals(3).suffix(" mm").update_while_editing(false));
                         ui.end_row();
                         nb_label(ui, "PosY");
-                        let ry = nb_field(ui, 100.0, crate::i18n::dv(&mut y).speed(0.1).fixed_decimals(3).suffix(" mm"));
+                        let ry = nb_field(ui, 100.0, crate::i18n::dv(&mut y).speed(0.1).fixed_decimals(3).suffix(" mm").update_while_editing(false));
                         ui.end_row();
                         if rx.changed() || ry.changed() {
                             let (dx, dy) = (x - a[0], y - a[1]);
@@ -1039,10 +1043,10 @@ pub fn numeric_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     }
                     nb_grid("size").show(ui, |ui| {
                         nb_label(ui, tr("Larghezza"));
-                        let rw = nb_field(ui, 100.0, crate::i18n::dv(&mut w).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        let rw = nb_field(ui, 100.0, crate::i18n::dv(&mut w).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm").update_while_editing(false));
                         ui.end_row();
                         nb_label(ui, tr("Altezza"));
-                        let rh = nb_field(ui, 100.0, crate::i18n::dv(&mut h).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm"));
+                        let rh = nb_field(ui, 100.0, crate::i18n::dv(&mut h).speed(0.1).fixed_decimals(3).range(0.0..=10000.0).suffix(" mm").update_while_editing(false));
                         ui.end_row();
                         if (rw.changed() || rh.changed()) && has && w > 0.001 && h > 0.001 {
                             let mut fx = if b.w() < 1e-9 { 1.0 } else { w / b.w() };
@@ -2978,7 +2982,8 @@ fn fill_editor(ui: &mut egui::Ui, cs: &mut CutSetting, tab: u8) -> bool {
                     // on_sbLinesPerInch_valueChanged 0x100b8a7dc: interval = 25.4 / lines per inch
                     ui.label(tr("Linee per pollice"));
                     let mut lpi = lines_per_inch(cs.interval);
-                    if ui.add(dv(&mut lpi).speed(1.0).range(5.08..=2540.0).min_decimals(2).max_decimals(2)).changed() {
+                    // applied when the field is left, as the image's DPI (typing went through the minimum)
+                    if ui.add(dv(&mut lpi).speed(1.0).range(5.08..=2540.0).min_decimals(2).max_decimals(2).update_while_editing(false)).changed() {
                         cs.interval = interval_from_lpi(lpi);
                         changed = true;
                     }
@@ -3272,7 +3277,10 @@ fn image_settings(ui: &mut egui::Ui, device: &crate::model::Device, cs: &mut Cut
                         right_label(ui, tr("Intervallo linea (mm)"));
                         changed |= ui.add_sized(vec2(84.0, 20.0), dv(&mut cs.interval).speed(0.001).range(0.01..=5.0).min_decimals(4).max_decimals(4)).changed();
                         let mut dpi = lines_per_inch(cs.interval);
-                        if ui.add_sized(vec2(72.0, 20.0), dv(&mut dpi).speed(1.0).range(5.0..=2540.0).max_decimals(0)).changed() {
+                        // typed numbers apply when the field is left (Enter, Tab or a click elsewhere):
+                        // applied while typing, the first digit of "300" fell below the minimum and
+                        // came back as 5, wiping the rest (the person, 11 December 2026)
+                        if ui.add_sized(vec2(72.0, 20.0), dv(&mut dpi).speed(1.0).range(5.0..=2540.0).max_decimals(0).update_while_editing(false)).changed() {
                             cs.interval = interval_from_lpi(dpi.round().max(1.0));
                             changed = true;
                         }
