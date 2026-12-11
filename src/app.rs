@@ -2909,7 +2909,7 @@ impl JobTimer {
     }
 
     /// Seconds left, without smoothing: the estimate of the part still to do, corrected by how
-    /// fast the machine has really gone so far (fully trusted from a quarter of the job).
+    /// fast the machine has really gone so far (fully trusted from a tenth of the job).
     pub fn remaining_raw(&self, f: f64) -> Option<f64> {
         let f = f.clamp(0.0, 1.0);
         if self.estimate <= 0.0 {
@@ -2921,8 +2921,10 @@ impl JobTimer {
         if f < 0.02 || e < 5.0 || done_est <= 0.0 {
             return Some((self.estimate - e).max(0.0));
         }
-        let ratio = (e / done_est).clamp(0.33, 3.0);
-        let w = (f / 0.25).min(1.0);
+        // how fast the machine really goes against the estimate; trusted fully from a tenth of
+        // the job (it was a quarter, and capped at 3× either way)
+        let ratio = (e / done_est).clamp(0.2, 5.0);
+        let w = (f / 0.1).min(1.0);
         Some(left * (1.0 + (ratio - 1.0) * w))
     }
 

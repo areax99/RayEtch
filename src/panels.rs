@@ -2516,6 +2516,8 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
             app.send_lines(vec![crate::gcode::jog_line(true, 0.0, 0.0, app.jog_speed)]);
         }
     });
+    /// Share of the job after which "Stimato" shows the total from the machine's real pace.
+    const ESTIMATE_FROM_PACE: f64 = 0.05;
     if let Some((a, b)) = app.job_progress {
         // the bar follows the job's time, not its count of lines (an engraving has many short
         // lines, a cut a few long ones)
@@ -2533,7 +2535,13 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
                 ui.label(egui::RichText::new(trf("Rimanente: {}", &[&rest])).monospace().strong());
                 if t.estimate > 0.0 {
                     ui.add_space(12.0);
-                    ui.label(egui::RichText::new(trf("Stimato: {}", &[&clock_text(t.estimate)])).monospace().color(crate::theme::p().text_dim));
+                    // the plan's estimate at first, then the total the job is really heading for
+                    // (elapsed + remaining), so the two times agree
+                    let total = match left {
+                        Some(l) if done >= ESTIMATE_FROM_PACE => elapsed + l,
+                        _ => t.estimate,
+                    };
+                    ui.label(egui::RichText::new(trf("Stimato: {}", &[&clock_text(total)])).monospace().color(crate::theme::p().text_dim));
                 }
                 if app.paused {
                     ui.add_space(12.0);

@@ -207,9 +207,14 @@ impl Job {
                 times.push(dwell(&self.moves[i]));
                 continue;
             }
-            // speed allowed at the end of this move (corner into the next one); a dot stops
-            let stops = matches!(self.moves[i].kind, MoveKind::Dot { .. });
-            let v_out_target = if !stops && i + 1 < n && std::mem::discriminant(&self.moves[i].kind) == std::mem::discriminant(&self.moves[i + 1].kind) {
+            // speed allowed at the end of this move (corner into the next one); a dot stops.
+            // GRBL's planner joins every move to the next by their angle alone: a beam going
+            // on or off (laser mode, G1 S0) or a G0 doesn't stop the head. The estimate used
+            // to stop at each change between a burned and an unburned piece, so a photo, which
+            // switches thousands of times along each line, was estimated far longer than it
+            // ran (the person, 11 December 2026)
+            let stops = matches!(self.moves[i].kind, MoveKind::Dot { .. }) || (i + 1 < n && matches!(self.moves[i + 1].kind, MoveKind::Dot { .. }));
+            let v_out_target = if !stops && i + 1 < n {
                 let (p, q) = (dir(i), dir(i + 1));
                 let c = (p[0] * q[0] + p[1] * q[1]).max(0.0);
                 // "Velocità d'angolo minima": a real turn is never taken slower than this
@@ -2250,6 +2255,21 @@ mod tests {
         // pixel burns on every pass, the lighter greys on fewer
         assert_eq!(lens.len(), 4);
         assert!(lens[0] > lens[1] && lens[1] > lens[2] && (lens[2] - lens[3]).abs() < 1e-6 && lens[3] > 0.5, "lens {lens:?}");
+    }
+
+    /// A photo's line switches the beam on and off along a straight line: the head doesn't stop
+    /// at each switch, so 100 mm at 50 mm/s takes about 2 s plus speeding up and slowing down.
+    #[test]
+    fn raster_line_does_not_stop_at_power_changes() {
+        let mut moves = Vec::new();
+        for k in 0..1000 {
+            let kind = if k % 2 == 0 { MoveKind::Cut } else { MoveKind::Travel };
+            moves.push(Move { kind, to: [(k + 1) as f64 * 0.1, 0.0], power: if k % 2 == 0 { 50.0 } else { 0.0 }, speed: 3000.0, layer: 0 });
+        }
+        let job = Job { moves, start: [0.0, 0.0], bounds: None, sections: Vec::new() };
+        let sim = Sim { rapid: 100.0, max_speed: [500.0, 500.0], cut_accel: [3000.0, 3000.0], engrave_accel: [3000.0, 3000.0], min_corner: 1.0, cut_scale: 100.0, global_scale: 100.0, engrave_layers: vec![true] };
+        let t = job.estimate_seconds_sim(&sim);
+        assert!(t > 2.0 && t < 2.1, "{t}");
     }
 
     /// The person's grey levels: one per pass at 256, grouped below, repeated above.
