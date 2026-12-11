@@ -378,6 +378,15 @@ impl Device {
     pub fn supports_min_power(&self) -> bool {
         false
     }
+
+    /// Whether a layer's "Potenza minima" box is used (UpdatePowerControls 0x100b86830): with a
+    /// controller that has a separate minimum, or on an Image layer whose power follows the greys
+    /// (Grayscale or Pass-through: the lightest grey burns at the minimum). The dithered modes,
+    /// Threshold, Dot Mode and 3D Sliced burn at the maximum only, so on a GRBL diode laser the
+    /// box was editable there for nothing (the person, 11 December 2026).
+    pub fn min_power_used(&self, cs: &CutSetting) -> bool {
+        self.supports_min_power() || (cs.mode == CutMode::Image && (cs.pass_through || cs.image_mode == ImageMode::Grayscale))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

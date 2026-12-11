@@ -2373,12 +2373,15 @@ fn cuts_dock(app: &mut RayEtch, ui: &mut egui::Ui) {
             ui.end_row();
             ui.label(tr("Intervallo (mm)"));
             changed |= ui.add_enabled(cs.mode != CutMode::Line, crate::i18n::dv(&mut cs.interval).speed(0.005).range(0.01..=5.0).max_decimals(3)).changed();
-            let min_on = app.doc.device.supports_min_power();
-            if !min_on {
+            let min_on = app.doc.device.min_power_used(&cs);
+            if !min_on && cs.mode != CutMode::Image {
                 cs.min_power = cs.max_power;
             }
             ui.add_enabled(min_on, egui::Label::new(tr("Potenza min. (%)")));
-            changed |= ui.add_enabled(min_on, crate::i18n::dv(&mut cs.min_power).speed(0.5).range(0.0..=100.0).max_decimals(2)).changed();
+            changed |= ui
+                .add_enabled(min_on, crate::i18n::dv(&mut cs.min_power).speed(0.5).range(0.0..=100.0).max_decimals(2))
+                .on_disabled_hover_text(tr("La potenza minima serve solo alle immagini in Scala di grigi o Pass-through: le altre modalità incidono alla potenza massima."))
+                .changed();
             ui.end_row();
             ui.label(tr("Modalità"));
             changed |= mode_combo(ui, "quick_mode", &mut cs, app.doc.row_art(row), None);
@@ -3170,7 +3173,7 @@ fn right_label(ui: &mut egui::Ui, text: &str) {
 
 /// The Image page of the cut-settings editor: scan switches, the ten image modes,
 /// the dithering example, and the buttons along the bottom.
-fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: LayerArt, action: &mut Option<&'static str>) -> bool {
+fn image_settings(ui: &mut egui::Ui, device: &crate::model::Device, cs: &mut CutSetting, layer: usize, art: LayerArt, action: &mut Option<&'static str>) -> bool {
     let dv = crate::i18n::dv;
     let mut changed = false;
     ui.set_min_width(740.0);
@@ -3215,8 +3218,17 @@ fn image_settings(ui: &mut egui::Ui, cs: &mut CutSetting, layer: usize, art: Lay
                 right_label(ui, tr("Potenza max (%)"));
                 changed |= ui.add_sized(vec2(88.0, 20.0), dv(&mut cs.max_power).speed(0.5).range(0.0..=100.0).min_decimals(2).max_decimals(2)).changed();
                 ui.end_row();
-                right_label(ui, tr("Potenza minima (%)"));
-                changed |= ui.add_sized(vec2(88.0, 20.0), dv(&mut cs.min_power).speed(0.5).range(0.0..=100.0).min_decimals(2).max_decimals(2)).changed();
+                // only Grayscale and Pass-through use it (UpdatePowerControls 0x100b86830); greyed
+                // out otherwise, its value kept for when the mode comes back
+                let min_on = device.min_power_used(cs);
+                ui.add_enabled_ui(min_on, |ui| right_label(ui, tr("Potenza minima (%)")));
+                changed |= ui
+                    .add_enabled(min_on, egui::DragValue::new(&mut cs.min_power).speed(0.5).range(0.0..=100.0).min_decimals(2).max_decimals(2).custom_formatter(|v, _| {
+                        let s = format!("{v:.2}");
+                        if crate::i18n::decimal_char() == '.' { s } else { s.replace('.', ",") }
+                    }))
+                    .on_disabled_hover_text(tr("La potenza minima serve solo alle immagini in Scala di grigi o Pass-through: le altre modalità incidono alla potenza massima."))
+                    .changed();
                 ui.end_row();
                 right_label(ui, tr("Modalità"));
                 changed |= mode_combo(ui, "ed_mode_img", cs, art, Some(160.0));
@@ -3479,7 +3491,7 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
             // over the material test's window when it edits one of the test's settings
             .order(if app.test_edit.is_some() { egui::Order::Foreground } else { egui::Order::Middle })).show(ctx, |ui| {
             if image {
-                changed |= image_settings(ui, &mut cs, l, art, &mut action);
+                changed |= image_settings(ui, &app.doc.device, &mut cs, l, art, &mut action);
             } else {
             egui::Grid::new("editor").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
                 ui.label(tr("Nome"));

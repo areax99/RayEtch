@@ -6,6 +6,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("Il laser si ferma a ogni spaziatura lungo il tracciato e spara per il tempo del punto, invece di tagliare di continuo (controller DSP). Per una linea tratteggiata senza fermare la testa usa la Modalità perforazione.", "激光沿路径每隔一个间距停下，按点时间出光，而不是连续切割（DSP 控制器）。若想得到虚线而不让激光头停下，请使用穿孔模式。"),
     ("Con tempo punto 0 ms il laser non si accende: imposta un tempo.", "点时间为 0 毫秒时激光不会出光：请设置一个时间。"),
     ("RayEtch è aperto dalla cartella in cui è stato scaricato, e macOS non permette di sostituire quella copia nemmeno con la password. L'aggiornamento va nella cartella Applicazioni: da lì in poi apri RayEtch da Applicazioni.", "RayEtch 正从下载它的文件夹中运行，macOS 不允许替换这个副本，即使输入密码也不行。更新将安装到“应用程序”文件夹：之后请从“应用程序”打开 RayEtch。"),
+    ("La potenza minima serve solo alle immagini in Scala di grigi o Pass-through: le altre modalità incidono alla potenza massima.", "最小功率仅用于灰度或直通模式的图像：其他模式都以最大功率雕刻。"),
     ("Numero del marker: da 0 a {}", "标记编号：0 到 {}"),
     ("CO2 - Test di taglio", "CO2 - 切割测试"),
     ("CO2 - Test di incisione", "CO2 - 雕刻测试"),
