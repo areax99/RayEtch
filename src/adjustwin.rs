@@ -451,7 +451,9 @@ pub fn show(app: &mut RayEtch, ctx: &egui::Context, mut w: AdjustWin) -> Option<
                     // DPI and the line interval are the same setting
                     ui.label(tr("DPI"));
                     let mut dpi = 25.4 / cs.interval.max(0.01);
-                    if ui.add(crate::i18n::dv(&mut dpi).speed(1.0).range(5.0..=2540.0).max_decimals(1)).changed() {
+                    // a typed number applies when the box is left: applied while typing, the first digit fell
+                    // below the minimum and came back as 5 (the person, 12 December 2026)
+                    if ui.add(crate::i18n::dv(&mut dpi).speed(1.0).range(5.0..=2540.0).max_decimals(1).update_while_editing(false)).changed() {
                         cs.interval = 25.4 / dpi;
                         changed_cs = true;
                     }

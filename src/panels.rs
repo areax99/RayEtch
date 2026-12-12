@@ -3317,7 +3317,7 @@ fn image_settings(ui: &mut egui::Ui, device: &crate::model::Device, cs: &mut Cut
                         ui.end_row();
 
                         right_label(ui, tr("Celle per pollice"));
-                        changed |= ui.add_sized(vec2(84.0, 20.0), dv(&mut cs.cells_per_inch).speed(1.0).range(5.0..=300.0).min_decimals(1).max_decimals(1))
+                        changed |= ui.add_sized(vec2(84.0, 20.0), dv(&mut cs.cells_per_inch).speed(1.0).range(5.0..=300.0).min_decimals(1).max_decimals(1).update_while_editing(false))
                             .on_hover_text(tr("Dimensione dei punti in modalità Mezzitoni")).changed();
                         // Dot mode's own two numbers sit in the free right-hand cells, so the
                         // window keeps its size when the mode changes (the person's request)
