@@ -1,4 +1,4 @@
-//! GRBL serial connection in a background thread: send-and-wait-for-ok streaming,
+//! GRBL serial connection in a background thread: buffered streaming (character counting),
 //! realtime commands, and status polling.
 
 use crate::i18n::{tr, trf};
@@ -57,6 +57,30 @@ impl Laser {
 pub const STOP_HOLD_MS: u64 = 300;
 /// Stop: the longest wait for GRBL to restart after the reset (ESP32 boards take a few seconds).
 pub const RESET_WAIT_MS: u64 = 4000;
+
+/// Bytes GRBL's serial receive buffer holds (GRBL 1.1: 128; one kept free). The original streams
+/// a job "buffered" (TransferMode, TargetBufferSize in Protocol_GCode_Base::CacheSettings
+/// 0x1005e9908): lines go out while the ones not yet answered with "ok" fit in the board's buffer.
+/// Sending one line and waiting for its "ok" left the planner empty on short raster segments: the
+/// head slowed and sped up and the burn came out in darker and lighter stripes (the person,
+/// 12 December 2026).
+pub const RX_BUFFER: usize = 127;
+/// After opening a port, how long to wait for the answers to the wake-up line (estimated).
+pub const CONNECT_SETTLE_MS: u64 = 250;
+
+/// Whether `line` can go out now, given the lines sent and not yet answered (their bytes, newline
+/// included, and whether each is a "$" command). A "$" system command (settings, unlock, homing)
+/// goes alone: GRBL writes settings to EEPROM and must not receive more meanwhile.
+pub fn can_send(line: &str, in_flight: &VecDeque<(usize, bool)>, buffer: usize) -> bool {
+    if in_flight.is_empty() {
+        return true;
+    }
+    if line.starts_with('$') || in_flight.iter().any(|(_, sys)| *sys) {
+        return false;
+    }
+    let used: usize = in_flight.iter().map(|(n, _)| n).sum();
+    used + line.len() + 1 <= buffer
+}
 
 /// How often the background list of serial ports is refreshed.
 pub const PORT_SCAN_EVERY: Duration = Duration::from_secs(2);
@@ -149,7 +173,9 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     let mut job_total = 0usize;
     let mut job_sent = 0usize;
     let mut in_job = false;
-    let mut waiting_ok = false;
+    // the lines sent and not yet answered: their bytes and whether they are "$" commands
+    let mut in_flight: VecDeque<(usize, bool)> = VecDeque::new();
+    let mut rx_buffer = RX_BUFFER;
     let mut buf = String::new();
     // the work coordinate offset GRBL last reported (WCO), to turn MPos into WPos and back
     let mut wco: [f64; 2] = [0.0, 0.0];
@@ -166,7 +192,9 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     };
     loop {
         // commands
-        let timeout = if port.is_some() { Duration::from_millis(5) } else { Duration::from_millis(100) };
+        // with a port open the read below already waits (up to 5 ms) for the laser's answers, so
+        // commands are only checked here: no extra pause between the lines of a job
+        let timeout = if port.is_some() { Duration::ZERO } else { Duration::from_millis(100) };
         match rx.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
                 Cmd::Connect(name, baud) => {
@@ -184,7 +212,10 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             let _ = p.write_all(b"\r\n");
                             port = Some(p);
                             queue.clear();
-                            waiting_ok = false;
+                            in_flight.clear();
+                            // GRBL answers the blank line with "ok"s of its own: nothing goes out
+                            // until they are in, so they aren't counted against a sent line
+                            resetting_until = Some(Instant::now() + Duration::from_millis(CONNECT_SETTLE_MS));
                             emit(Ev::Connected(name), &tx);
                         }
                         Err(e) => {
@@ -246,7 +277,7 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 Cmd::StopJob => {
                     queue.clear();
                     in_job = false;
-                    waiting_ok = false;
+                    in_flight.clear();
                     if let Some(p) = port.as_mut() {
                         // GRBL's safe stop: a feed hold first, so the head slows to a halt and
                         // keeps its position, then the reset. A reset while moving puts GRBL in
@@ -291,6 +322,14 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                                 mpos = xy(v);
                             } else if let Some(v) = part.strip_prefix("WPos:") {
                                 wpos = xy(v);
+                            } else if let Some(v) = part.strip_prefix("Bf:") {
+                                // "Bf:planner,rx": the free receive bytes; with nothing in flight
+                                // that is the whole buffer (bigger on grblHAL and ESP32 boards)
+                                if let Some(free) = v.split(',').nth(1).and_then(|x| x.trim().parse::<usize>().ok()) {
+                                    if in_flight.is_empty() && free > RX_BUFFER + 1 {
+                                        rx_buffer = free - 1;
+                                    }
+                                }
                             } else if let Some(v) = part.strip_prefix("WCO:") {
                                 if let Some(o) = xy(v) {
                                     wco = o;
@@ -317,19 +356,20 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                     // GRBL greeted after a reset: it takes commands again
                     if line.starts_with("Grbl") || line.starts_with("GrblHAL") {
                         resetting_until = None;
-                        waiting_ok = false;
+                        in_flight.clear();
+                        rx_buffer = RX_BUFFER;
                     }
                     // locked: an alarm, or the hint GRBL gives at start when it needs unlocking
                     if line.starts_with("ALARM") || line.contains("'$X' to unlock") || line.contains("$X to unlock") {
                         alarm = true;
                     }
                     if line == "ok" || line.starts_with("error") {
-                        waiting_ok = false;
+                        in_flight.pop_front();
                     }
                     if line.starts_with("ALARM") {
                         queue.clear();
                         in_job = false;
-                        waiting_ok = false;
+                        in_flight.clear();
                     }
                     if line != "ok" || !in_job {
                         emit(Ev::Received(line), &tx);
@@ -350,23 +390,34 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
             continue;
         }
         resetting_until = None;
-        if !waiting_ok {
-            if let Some(line) = queue.pop_front() {
-                if p.write_all(format!("{line}\n").as_bytes()).is_ok() {
-                    waiting_ok = true;
-                    if in_job {
-                        job_sent += 1;
-                        if job_sent % 20 == 0 || job_sent == job_total {
-                            emit(Ev::Progress(job_sent, job_total), &tx);
-                        }
-                    } else {
-                        emit(Ev::Sent(line), &tx);
-                    }
-                }
-            } else if in_job {
-                in_job = false;
-                emit(Ev::JobDone, &tx);
+        // buffered: as many lines as fit in GRBL's receive buffer, so its planner never runs dry
+        let mut batch = String::new();
+        while let Some(line) = queue.front() {
+            if !can_send(line, &in_flight, rx_buffer) {
+                break;
             }
+            let line = queue.pop_front().unwrap();
+            in_flight.push_back((line.len() + 1, line.starts_with('$')));
+            batch.push_str(&line);
+            batch.push('\n');
+            if in_job {
+                job_sent += 1;
+                if job_sent % 20 == 0 || job_sent == job_total {
+                    emit(Ev::Progress(job_sent, job_total), &tx);
+                }
+            } else {
+                emit(Ev::Sent(line), &tx);
+            }
+        }
+        if !batch.is_empty() && p.write_all(batch.as_bytes()).is_err() {
+            port = None;
+            emit(Ev::Disconnected(tr("Collegamento perso").into()), &tx);
+            continue;
+        }
+        // the job is over when every line has gone out and been answered
+        if in_job && queue.is_empty() && in_flight.is_empty() {
+            in_job = false;
+            emit(Ev::JobDone, &tx);
         }
         if last_status.elapsed() > Duration::from_millis(300) {
             last_status = Instant::now();
@@ -401,6 +452,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    #[test]
+    fn buffered_streaming_fills_grbl_buffer() {
+        let mut f: VecDeque<(usize, bool)> = VecDeque::new();
+        assert!(can_send("G1 X10S500", &f, RX_BUFFER));
+        // 11 lines of 11 bytes (newline included) fit in 127, the 12th waits for an "ok"
+        for _ in 0..11 {
+            assert!(can_send("G1 X1.2345", &f, RX_BUFFER));
+            f.push_back((11, false));
+        }
+        assert!(!can_send("G1 X1.2345", &f, RX_BUFFER));
+        f.pop_front();
+        assert!(can_send("G1 X1.2345", &f, RX_BUFFER));
+        // "$" commands go alone
+        assert!(!can_send("$X", &f, RX_BUFFER));
+        f.clear();
+        assert!(can_send("$X", &f, RX_BUFFER));
+        f.push_back((3, true));
+        assert!(!can_send("G0 X0", &f, RX_BUFFER));
     }
 
     #[test]

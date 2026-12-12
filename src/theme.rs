@@ -4,6 +4,9 @@
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
 pub const ACCENT: Color32 = Color32::from_rgb(240, 120, 40);
+/// Light theme: a slider's rail and a check box's box, a step darker than the panel (#F0F0F0) so
+/// they show on it (RayEtch's own).
+const LIGHT_RAIL: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD4);
 
 /// Every colour that changes between the dark and the light theme.
 pub struct Palette {
@@ -196,8 +199,13 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c.line);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, c.text);
     v.widgets.noninteractive.corner_radius = r;
-    v.widgets.inactive.bg_fill = c.btn;
+    // bg_fill is a slider's rail and a check box's box; buttons use weak_bg_fill. On the light
+    // theme the buttons' grey is the panel's, so the rail vanished and only the knob showed
+    // (the person, 12 December 2026): the rail gets a slightly darker grey there
+    v.widgets.inactive.bg_fill = if c.light { LIGHT_RAIL } else { c.btn };
     v.widgets.inactive.weak_bg_fill = c.btn;
+    // the part of a slider up to its knob in the accent colour, so its value reads at a glance
+    v.slider_trailing_fill = true;
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, c.btn_stroke);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, c.text);
     v.widgets.inactive.corner_radius = r;

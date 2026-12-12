@@ -228,6 +228,8 @@ pub struct RayEtch {
     pub warp: Option<crate::toolsmenu::Warp>,
     pub tangent: crate::toolsmenu::Tangent,
     pub slot_dialog: Option<crate::toolsmenu::SlotDialog>,
+    /// the Ridimensiona le fessure numbers last used, for the next time it opens
+    pub slot_last: crate::toolsmenu::SlotDialog,
     /// Organizza: the two-point tool's points, an arrange window (arrays, nesting).
     pub two_point: crate::organize::TwoPoint,
     pub arrange_dialog: Option<crate::organize::ArrangeDialog>,
@@ -533,6 +535,43 @@ impl RayEtch {
                 app.selection = vec![a];
                 app.rotate_sel(20.0);
             }
+            // RAYETCH_OPEN=circles: circles of 5, 7 and 12 mm, the Seleziona cerchi window open
+            if v.contains("circles") {
+                for (i, d) in [5.0, 7.0, 12.0].into_iter().enumerate() {
+                    app.doc.add_shape(Shape::new(0, Geometry::Ellipse { rx: d / 2.0, ry: d / 2.0 }, 0, 150.0 + 30.0 * i as f64, 200.0));
+                }
+                app.edit_dialog = Some(crate::editops::EditDialog::Circles { range: false, diameter: 5.0, max: 10.0 });
+            }
+            // RAYETCH_OPEN=slots: three 3 mm slots and a 5 mm one picked, Ridimensiona le fessure open
+            if v.contains("slots") {
+                let mut ids = Vec::new();
+                for (i, (w, h)) in [(3.0, 30.0), (3.0, 20.0), (40.0, 3.0), (5.0, 30.0)].into_iter().enumerate() {
+                    ids.push(app.doc.add_shape(Shape::new(0, Geometry::Rect { w, h, radius: 0.0 }, 0, 150.0 + 30.0 * i as f64, 200.0)));
+                }
+                // and a panel with two 3 mm notches and two 3 mm tabs on its top edge
+                let mut pts = vec![[120.0, 120.0], [240.0, 120.0], [240.0, 160.0]];
+                for (x, notch) in [(220.0, true), (190.0, false), (160.0, true), (140.0, false)] {
+                    let y = if notch { 157.0 } else { 163.0 };
+                    pts.extend([[x, 160.0], [x, y], [x - 10.0, y], [x - 10.0, 160.0]]);
+                }
+                pts.push([120.0, 160.0]);
+                ids.push(app.doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![crate::model::Polyline { pts, closed: true }] }, 0, 0.0, 0.0)));
+                app.selection = ids;
+                let mut d = crate::toolsmenu::SlotDialog::default();
+                // slots,tab / slots,depth: that choice made in the window
+                if v.contains("tab") {
+                    d.adjust = crate::toolsmenu::SlotAdjust::TabHeight;
+                } else if v.contains("depth") {
+                    d.adjust = crate::toolsmenu::SlotAdjust::Depth;
+                }
+                app.slot_dialog = Some(d);
+            }
+            // RAYETCH_OPEN=warp4 / warp16: a 100 mm square picked, the 4- or 16-point warp started
+            if v.contains("warp4") || v.contains("warp16") {
+                let a = app.doc.add_shape(Shape::new(0, Geometry::Rect { w: 100.0, h: 100.0, radius: 0.0 }, 0, 200.0, 200.0));
+                app.selection = vec![a];
+                app.start_warp(if v.contains("warp16") { 4 } else { 2 });
+            }
             // RAYETCH_OPEN=art: the Libreria artistica panel with three drawings kept from the
             // project (a test run saves no library)
             if v.contains("art") {
@@ -657,6 +696,7 @@ impl RayEtch {
             warp: None,
             tangent: Default::default(),
             slot_dialog: None,
+            slot_last: Default::default(),
             two_point: Default::default(),
             arrange_dialog: None,
             nest_dialog: None,
@@ -2799,7 +2839,11 @@ impl RayEtch {
             self.two_point = Default::default();
             self.tangent.lines.clear();
             self.node_edit = Default::default();
-            if !self.line_pts.is_empty() {
+            if self.line_pts.len() > 1 {
+                // Esc ends a line being drawn and keeps it, open, as drawn so far (the person,
+                // 12 December 2026: it used to be thrown away); a lone first point goes
+                crate::canvas::finish_line(self, false);
+            } else if !self.line_pts.is_empty() {
                 self.line_pts.clear();
             } else if self.tool != Tool::Select {
                 // Esc ends a tool; for the ruler it also closes Misurazione (MeasureTool::Escape)

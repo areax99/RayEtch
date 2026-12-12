@@ -44,12 +44,31 @@ pub struct Tangent {
     pub lines: Vec<(P2, P2)>,
 }
 
-/// "Ridimensiona le fessure nella selezione": the slot width looked for, the new width, tolerance.
+/// "Ridimensiona le fessure" (reference picture 60): the old and the new material thickness, the
+/// tolerance, and what is set to the new thickness.
 #[derive(Clone, Debug)]
 pub struct SlotDialog {
-    pub width: f64,
-    pub new_width: f64,
+    pub old: f64,
+    pub new: f64,
     pub tol: f64,
+    pub adjust: SlotAdjust,
+}
+
+impl Default for SlotDialog {
+    fn default() -> Self {
+        SlotDialog { old: 3.0, new: 3.2, tol: 0.1, adjust: SlotAdjust::Width }
+    }
+}
+
+/// "Regola:" in the window (picture 60): what of a joint follows the material's thickness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SlotAdjust {
+    /// "Profondità della fessura": notches as deep as the old material get the new depth
+    Depth,
+    /// "Larghezza della fessura": notches and slots as wide as the old material get the new width
+    Width,
+    /// "Altezza linguetta": tabs (fingers) as tall as the old material get the new height
+    TabHeight,
 }
 
 /// The Strumenti menu, in the original's order and words.
@@ -370,39 +389,21 @@ impl RayEtch {
         self.status = tr("Immagine ritagliata").into();
     }
 
-    /// "Ridimensiona le fessure nella selezione": rectangular slots (closed four-corner outlines
-    /// with square corners) whose narrow side is `width` ± `tol` get `new_width`, about their
-    /// middle; the long side stays.
-    pub fn resize_slots(&mut self, width: f64, new_width: f64, tol: f64) -> usize {
+    /// "Ridimensiona le fessure": the joints of the selection that match the old material's
+    /// thickness take the new one (slot_edit).
+    pub fn resize_slots(&mut self, d: &SlotDialog) -> usize {
         self.checkpoint_now();
         let sel = self.selection.clone();
         let mut n = 0;
         for s in self.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id) && !matches!(s.geom, Geometry::Image { .. })) {
             let mut paths = s.world_paths();
             let mut changed = false;
-            for p in paths.iter_mut().filter(|p| p.closed && p.pts.len() == 4) {
-                let e: Vec<P2> = (0..4).map(|i| [p.pts[(i + 1) % 4][0] - p.pts[i][0], p.pts[(i + 1) % 4][1] - p.pts[i][1]]).collect();
-                let len = |v: P2| v[0].hypot(v[1]);
-                let square = (0..4).all(|i| (e[i][0] * e[(i + 1) % 4][0] + e[i][1] * e[(i + 1) % 4][1]).abs() <= 1e-3 * len(e[i]) * len(e[(i + 1) % 4]));
-                if !square {
-                    continue;
+            for k in 0..paths.len() {
+                if let Some(e) = slot_edit(&paths, k, d) {
+                    paths[k].pts = e.pts;
+                    changed = true;
+                    n += e.count;
                 }
-                // the narrow side: edges 0/2 or 1/3
-                let k = if len(e[0]) <= len(e[1]) { 0 } else { 1 };
-                let cur = len(e[k]);
-                if (cur - width).abs() > tol || cur < 1e-9 {
-                    continue;
-                }
-                let u = [e[k][0] / cur, e[k][1] / cur];
-                let grow = (new_width - cur) / 2.0;
-                // corners at the start of edge k move back along it, the others forward
-                let back = [k, (k + 3) % 4];
-                for i in 0..4 {
-                    let sgn = if back.contains(&i) { -1.0 } else { 1.0 };
-                    p.pts[i] = [p.pts[i][0] + u[0] * grow * sgn, p.pts[i][1] + u[1] * grow * sgn];
-                }
-                changed = true;
-                n += 1;
             }
             if changed {
                 world_path_shape(s, paths);
@@ -487,15 +488,17 @@ impl RayEtch {
 }
 
 /// The warp on the canvas: drag the control points; the shapes follow.
-pub fn canvas_warp(app: &mut RayEtch, resp: &egui::Response, painter: &egui::Painter, xf: &Xf) {
+pub fn canvas_warp(app: &mut RayEtch, resp: &egui::Response, xf: &Xf) {
     let Some(w) = app.warp.as_ref() else {
         app.tool = Tool::Select;
         return;
     };
-    let n = w.n;
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let pick = w.ctrl.iter().position(|c| xf.to_screen(*c).distance(pos) <= NODE_GRAB_PX + 2.0);
+        // the point under where the button went down: by the time a drag is recognised the pointer
+        // has moved on, and a quick drag missed its point (the person, 12 December 2026)
+        let origin = resp.ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+        if let Some(pos) = origin {
+            let pick = w.ctrl.iter().enumerate().map(|(k, c)| (k, xf.to_screen(*c).distance(pos))).filter(|(_, d)| *d <= NODE_GRAB_PX + 2.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k);
             if let Some(wm) = app.warp.as_mut() {
                 wm.drag = pick;
             }
@@ -514,41 +517,59 @@ pub fn canvas_warp(app: &mut RayEtch, resp: &egui::Response, painter: &egui::Pai
             wm.drag = None;
         }
     }
+}
+
+/// The warp's control points over the shapes (reference pictures 58 and 59, the person): grey
+/// lines joining neighbouring points and a filled blue dot on each. Drawn after the shapes; drawn
+/// with the tool's input, the work area painted over them and no point showed (the person,
+/// 12 December 2026).
+pub fn draw_warp(app: &RayEtch, painter: &egui::Painter, xf: &Xf) {
     let Some(w) = app.warp.as_ref() else { return };
-    let col = Color32::from_rgb(60, 160, 255);
+    let n = w.n;
+    let line = Stroke::new(1.0, Color32::from_gray(160));
     for j in 0..n {
         for i in 0..n {
             let c = xf.to_screen(w.ctrl[j * n + i]);
             if i + 1 < n {
-                painter.line_segment([c, xf.to_screen(w.ctrl[j * n + i + 1])], Stroke::new(1.0, col.gamma_multiply(0.6)));
+                painter.line_segment([c, xf.to_screen(w.ctrl[j * n + i + 1])], line);
             }
             if j + 1 < n {
-                painter.line_segment([c, xf.to_screen(w.ctrl[(j + 1) * n + i])], Stroke::new(1.0, col.gamma_multiply(0.6)));
+                painter.line_segment([c, xf.to_screen(w.ctrl[(j + 1) * n + i])], line);
             }
         }
     }
-    for c in &w.ctrl {
-        let p = xf.to_screen(*c);
-        painter.circle_filled(p, 5.0, Color32::WHITE);
-        painter.circle_stroke(p, 5.0, Stroke::new(1.5, col));
+    let dot = Color32::from_rgb(40, 150, 255);
+    for (k, c) in w.ctrl.iter().enumerate() {
+        let r = if w.drag == Some(k) { WARP_DOT_PX + 1.5 } else { WARP_DOT_PX };
+        painter.circle_filled(xf.to_screen(*c), r, dot);
+    }
+}
+
+/// Radius of a warp control point on screen, px (matched to reference pictures 58 and 59).
+const WARP_DOT_PX: f32 = 5.0;
+
+/// The tangent circle's picked lines and the circle under the pointer, drawn over the shapes
+/// (drawn with the tool's input, the work area covered them).
+pub fn draw_tangent(app: &RayEtch, painter: &egui::Painter, xf: &Xf, hover: Option<Pos2>) {
+    let col = Color32::from_rgb(255, 60, 200);
+    for (a, b) in &app.tangent.lines {
+        painter.line_segment([xf.to_screen(*a), xf.to_screen(*b)], Stroke::new(3.0, col));
+    }
+    if let ([l1, l2], Some(p)) = (app.tangent.lines.as_slice(), hover.map(|h| xf.to_world(h)))
+        && let Some((c, r)) = tangent_circle(*l1, *l2, p)
+    {
+        painter.circle_stroke(xf.to_screen(c), (r as f32) * xf.zoom, Stroke::new(1.5, col));
     }
 }
 
 /// "Genera cerchio tangente" on the canvas: click two straight pieces of outline, then click
 /// where the circle should sit; it touches both lines.
-pub fn canvas_tangent(app: &mut RayEtch, resp: &egui::Response, painter: &egui::Painter, xf: &Xf, hover: Option<Pos2>, tol: f64) {
+pub fn canvas_tangent(app: &mut RayEtch, resp: &egui::Response, xf: &Xf, hover: Option<Pos2>, tol: f64) {
     let raw = hover.map(|h| xf.to_world(h));
-    let col = Color32::from_rgb(255, 60, 200);
-    for (a, b) in &app.tangent.lines {
-        painter.line_segment([xf.to_screen(*a), xf.to_screen(*b)], Stroke::new(3.0, col));
-    }
     let preview = match (app.tangent.lines.as_slice(), raw) {
         ([l1, l2], Some(p)) => tangent_circle(*l1, *l2, p),
         _ => None,
     };
-    if let Some((c, r)) = preview {
-        painter.circle_stroke(xf.to_screen(c), (r as f32) * xf.zoom, Stroke::new(1.5, col));
-    }
     if resp.clicked() {
         if let Some(p) = raw {
             if app.tangent.lines.len() < 2 {
@@ -587,36 +608,228 @@ pub fn canvas_tangent(app: &mut RayEtch, resp: &egui::Response, painter: &egui::
     .into();
 }
 
-/// The "Ridimensiona le fessure" window.
+/// What "Ridimensiona le fessure" does to outline `k` of `paths` (the others tell whether it is a
+/// hole): its new corners, the edges of the joints found (for the preview) and how many.
+pub struct SlotEdit {
+    pub pts: Vec<P2>,
+    pub edges: Vec<[P2; 2]>,
+    pub count: usize,
+}
+
+/// The joints of one outline that match the old thickness, set to the new one (RayEtch's own
+/// reading of picture 60's three choices; the original's code isn't decoded):
+/// - a slot cut out on its own (a closed outline of four square corners), with "Larghezza della
+///   fessura", gets the new width on its narrow side, about its middle;
+/// - on any other outline, a notch or a tab is three straight edges in a U: two parallel sides
+///   with a bottom (or top) square to them. A notch goes into the material, a tab sticks out.
+///   "Larghezza della fessura" moves a notch's sides apart (or together), about its middle;
+///   "Profondità della fessura" moves its bottom so the sides are the new length; "Altezza
+///   linguetta" moves a tab's top the same way.
+pub fn slot_edit(paths: &[Polyline], k: usize, d: &SlotDialog) -> Option<SlotEdit> {
+    let p = &paths[k];
+    let n = p.pts.len();
+    if !p.closed || n < 4 {
+        return None;
+    }
+    let pts = &p.pts;
+    let sub = |a: P2, b: P2| [b[0] - a[0], b[1] - a[1]];
+    let len = |v: P2| v[0].hypot(v[1]);
+    let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
+    let cross = |a: P2, b: P2| a[0] * b[1] - a[1] * b[0];
+    let ring_edges = || (0..n).map(|i| [pts[i], pts[(i + 1) % n]]).collect::<Vec<_>>();
+    if n == 4 {
+        if d.adjust != SlotAdjust::Width {
+            return None;
+        }
+        return resized_slot(p, d.old, d.new, d.tol).map(|pts| SlotEdit { pts, edges: ring_edges(), count: 1 });
+    }
+    // which side the material is on: inside an outer outline, outside a hole
+    let area: f64 = (0..n).map(|i| cross(pts[i], pts[(i + 1) % n])).sum::<f64>() / 2.0;
+    let hole = paths.iter().enumerate().filter(|(j, o)| *j != k && o.closed && point_in_ring(pts[0], &o.pts)).count() % 2 == 1;
+    let orient = if (area > 0.0) != hole { 1.0 } else { -1.0 };
+    let e = |i: usize| sub(pts[i % n], pts[(i + 1) % n]);
+    let mut moved = vec![[0.0f64; 2]; n];
+    let mut edges = Vec::new();
+    let mut count = 0;
+    for i in 0..n {
+        let (a, b, c) = (e(i), e(i + 1), e(i + 2));
+        let (la, lb, lc) = (len(a), len(b), len(c));
+        if la < 1e-9 || lb < 1e-9 || lc < 1e-9 {
+            continue;
+        }
+        let square = |u: P2, v: P2, lu: f64, lv: f64| dot(u, v).abs() <= 1e-3 * lu * lv;
+        if !square(a, b, la, lb) || !square(b, c, lb, lc) || dot(a, c) > -0.999 * la * lc {
+            continue;
+        }
+        // material on the left (orient > 0 after the flip): both turns right = a notch into it,
+        // both left = a tab out of it
+        let (t1, t2) = (cross(a, b) * orient, cross(b, c) * orient);
+        let notch = t1 < 0.0 && t2 < 0.0;
+        let tab = t1 > 0.0 && t2 > 0.0;
+        let sides_match = (la - d.old).abs() <= d.tol && (lc - d.old).abs() <= d.tol;
+        let (i0, i1, i2, i3) = (i % n, (i + 1) % n, (i + 2) % n, (i + 3) % n);
+        let mut add = |idx: usize, v: P2, f: f64| {
+            moved[idx][0] += v[0] * f;
+            moved[idx][1] += v[1] * f;
+        };
+        let hit = match d.adjust {
+            SlotAdjust::Width if notch && (lb - d.old).abs() <= d.tol => {
+                // the sides go apart about the middle; the edges beside them stay in line
+                let u = [b[0] / lb, b[1] / lb];
+                let g = (d.new - lb) / 2.0;
+                add(i0, u, -g);
+                add(i1, u, -g);
+                add(i2, u, g);
+                add(i3, u, g);
+                true
+            }
+            SlotAdjust::Depth if notch && sides_match => {
+                let u = [a[0] / la, a[1] / la];
+                add(i1, u, d.new - la);
+                add(i2, u, d.new - la);
+                true
+            }
+            SlotAdjust::TabHeight if tab && sides_match => {
+                let u = [a[0] / la, a[1] / la];
+                add(i1, u, d.new - la);
+                add(i2, u, d.new - la);
+                true
+            }
+            _ => false,
+        };
+        if hit {
+            edges.extend([[pts[i0], pts[i1]], [pts[i1], pts[i2]], [pts[i2], pts[i3]]]);
+            count += 1;
+        }
+    }
+    (count > 0).then(|| SlotEdit { pts: (0..n).map(|i| [pts[i][0] + moved[i][0], pts[i][1] + moved[i][1]]).collect(), edges, count })
+}
+
+fn point_in_ring(p: P2, r: &[P2]) -> bool {
+    let n = r.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (r[i], r[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A slot cut out on its own: a closed outline of four square corners whose narrow side is
+/// `width` ± `tol`. Gives its corners with the narrow side set to `new_width` about the middle
+/// (the long side stays), or None.
+fn resized_slot(p: &Polyline, width: f64, new_width: f64, tol: f64) -> Option<Vec<P2>> {
+    if !p.closed || p.pts.len() != 4 {
+        return None;
+    }
+    let e: Vec<P2> = (0..4).map(|i| [p.pts[(i + 1) % 4][0] - p.pts[i][0], p.pts[(i + 1) % 4][1] - p.pts[i][1]]).collect();
+    let len = |v: P2| v[0].hypot(v[1]);
+    let square = (0..4).all(|i| (e[i][0] * e[(i + 1) % 4][0] + e[i][1] * e[(i + 1) % 4][1]).abs() <= 1e-3 * len(e[i]) * len(e[(i + 1) % 4]));
+    if !square {
+        return None;
+    }
+    // the narrow side: edges 0/2 or 1/3
+    let k = if len(e[0]) <= len(e[1]) { 0 } else { 1 };
+    let cur = len(e[k]);
+    if (cur - width).abs() > tol || cur < 1e-9 {
+        return None;
+    }
+    let u = [e[k][0] / cur, e[k][1] / cur];
+    let grow = (new_width - cur) / 2.0;
+    // corners at the start of edge k move back along it, the others forward
+    let back = [k, (k + 3) % 4];
+    Some((0..4).map(|i| {
+        let sgn = if back.contains(&i) { -1.0 } else { 1.0 };
+        [p.pts[i][0] + u[0] * grow * sgn, p.pts[i][1] + u[1] * grow * sgn]
+    }).collect())
+}
+
+/// What the window's numbers would change in the selection: per changed outline, its edges found
+/// and its new corners; and how many joints.
+fn slot_preview(app: &RayEtch, d: &SlotDialog) -> (Vec<(Vec<[P2; 2]>, Vec<P2>)>, usize) {
+    let mut out = Vec::new();
+    let mut count = 0;
+    for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && !matches!(s.geom, Geometry::Image { .. })) {
+        let paths = s.world_paths();
+        for k in 0..paths.len() {
+            if let Some(e) = slot_edit(&paths, k, d) {
+                count += e.count;
+                out.push((e.edges, e.pts));
+            }
+        }
+    }
+    (out, count)
+}
+
+/// While the window is open, what it would change shows on the drawing (the person, 12 December
+/// 2026: the original previews it): the edges of each joint found in magenta, and the outline
+/// as it will be dashed in blue, following the numbers as they change.
+pub fn draw_slot_preview(app: &RayEtch, painter: &egui::Painter, xf: &Xf) {
+    let Some(d) = app.slot_dialog.as_ref() else { return };
+    let col = Color32::from_rgb(255, 60, 200);
+    for (edges, new) in slot_preview(app, d).0 {
+        for [a, b] in edges {
+            painter.line_segment([xf.to_screen(a), xf.to_screen(b)], Stroke::new(3.0, col));
+        }
+        let ring: Vec<Pos2> = new.iter().chain(new.first()).map(|p| xf.to_screen(*p)).collect();
+        painter.add(egui::Shape::dashed_line(&ring, Stroke::new(1.5, Color32::from_rgb(0, 150, 255)), 5.0, 3.0));
+    }
+}
+
+/// The "Ridimensiona le fessure" window, laid out like the original's (reference picture 60).
 pub fn slot_window(app: &mut RayEtch, ctx: &egui::Context) {
     let Some(mut d) = app.slot_dialog.take() else { return };
     let mut open = true;
+    // Some(true) OK, Some(false) Annulla; `apply` = Applica (the window stays)
     let mut act: Option<bool> = None;
-    crate::theme::centered(ctx, "slots", egui::Window::new(tr("Ridimensiona le fessure nella selezione")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
+    let mut apply = false;
+    crate::theme::centered(ctx, "slots", egui::Window::new(tr("Ridimensiona le fessure")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
         egui::Grid::new("slots").num_columns(2).spacing(egui::vec2(10.0, 6.0)).show(ui, |ui| {
-            ui.label(tr("Larghezza fessura attuale"));
-            ui.add(crate::i18n::dv(&mut d.width).speed(0.01).range(0.0..=1000.0).max_decimals(3).suffix(" mm"));
-            ui.end_row();
-            ui.label(tr("Nuova larghezza"));
-            ui.add(crate::i18n::dv(&mut d.new_width).speed(0.01).range(0.0..=1000.0).max_decimals(3).suffix(" mm"));
-            ui.end_row();
-            ui.label(tr("Tolleranza"));
-            ui.add(crate::i18n::dv(&mut d.tol).speed(0.005).range(0.0..=10.0).max_decimals(3).suffix(" mm"));
-            ui.end_row();
+            let row = |ui: &mut egui::Ui, label: &str, v: &mut f64, max: f64| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(label));
+                ui.add(crate::i18n::dv(v).speed(0.01).range(0.0..=max).fixed_decimals(3).suffix(" mm").update_while_editing(false));
+                ui.end_row();
+            };
+            row(ui, tr("Spessore del vecchio materiale"), &mut d.old, 1000.0);
+            row(ui, tr("Spessore del nuovo materiale"), &mut d.new, 1000.0);
+            row(ui, tr("Tolleranza:"), &mut d.tol, 10.0);
         });
+        ui.add_space(6.0);
+        ui.label(tr("Regola:"));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (m, l) in [(SlotAdjust::Depth, tr("Profondità della fessura")), (SlotAdjust::Width, tr("Larghezza della fessura")), (SlotAdjust::TabHeight, tr("Altezza linguetta"))] {
+                    ui.radio_value(&mut d.adjust, m, l);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        // how many the numbers find, also shown on the drawing (RayEtch's own)
+        let found = slot_preview(app, &d).1;
+        ui.label(egui::RichText::new(trf("Fessure trovate: {}", &[&found])).color(if found == 0 { crate::theme::p().text_dim } else { crate::theme::p().text }));
         ui.add_space(8.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // one line high: a right-to-left layout alone took the whole height and stretched the window
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button(tr("OK")).clicked() {
                 act = Some(true);
             }
             if ui.button(crate::i18n::cancel()).clicked() {
                 act = Some(false);
             }
-        });
+            if ui.button(tr("Applica")).clicked() {
+                apply = true;
+            }
+        }));
     });
+    app.slot_last = d.clone();
+    if apply {
+        app.resize_slots(&d);
+    }
     match act {
         Some(true) => {
-            app.resize_slots(d.width, d.new_width, d.tol);
+            app.resize_slots(&d);
         }
         Some(false) => {}
         None if open => app.slot_dialog = Some(d),
@@ -627,6 +840,40 @@ pub fn slot_window(app: &mut RayEtch, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panel with a 4 mm notch and a 4 mm tab on its top edge, cut for 4 mm material, set for
+    /// 5 mm: each of picture 60's choices changes only its own part.
+    #[test]
+    fn slots_follow_the_new_thickness() {
+        let panel = Polyline {
+            pts: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 20.0], [40.0, 20.0], [40.0, 16.0], [36.0, 16.0], [36.0, 20.0], [20.0, 20.0], [20.0, 24.0], [16.0, 24.0], [16.0, 20.0], [0.0, 20.0]],
+            closed: true,
+        };
+        let edit = |adjust| {
+            let d = SlotDialog { old: 4.0, new: 5.0, tol: 0.1, adjust };
+            slot_edit(std::slice::from_ref(&panel), 0, &d).unwrap()
+        };
+        let w = edit(SlotAdjust::Width);
+        assert_eq!(w.count, 1);
+        assert!((w.pts[4][0] - 40.5).abs() < 1e-9 && (w.pts[5][0] - 35.5).abs() < 1e-9, "{:?}", w.pts);
+        let d = edit(SlotAdjust::Depth);
+        assert_eq!(d.count, 1);
+        assert!((d.pts[4][1] - 15.0).abs() < 1e-9 && (d.pts[5][1] - 15.0).abs() < 1e-9);
+        let t = edit(SlotAdjust::TabHeight);
+        assert_eq!(t.count, 1);
+        assert!((t.pts[8][1] - 25.0).abs() < 1e-9 && (t.pts[9][1] - 25.0).abs() < 1e-9);
+        // the same panel drawn the other way round finds the same joints
+        let mut rev = panel.clone();
+        rev.pts.reverse();
+        let d = SlotDialog { old: 4.0, new: 5.0, tol: 0.1, adjust: SlotAdjust::TabHeight };
+        assert_eq!(slot_edit(&[rev], 0, &d).unwrap().count, 1);
+        // a slot cut out on its own only changes with "Larghezza della fessura"
+        let slot = Polyline { pts: vec![[0.0, 0.0], [4.0, 0.0], [4.0, 30.0], [0.0, 30.0]], closed: true };
+        let d = SlotDialog { old: 4.0, new: 5.0, tol: 0.1, adjust: SlotAdjust::Depth };
+        assert!(slot_edit(std::slice::from_ref(&slot), 0, &d).is_none());
+        let d = SlotDialog { adjust: SlotAdjust::Width, ..d };
+        assert_eq!(slot_edit(&[slot], 0, &d).unwrap().count, 1);
+    }
 
     #[test]
     fn warp_starts_as_identity_and_tangent_circle_touches_both_lines() {

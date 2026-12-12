@@ -8,6 +8,10 @@ use crate::i18n::{tr, trf};
 use crate::model::{BBox, CutMode, Geometry, P2, Polyline, Shape, point_in_rings};
 use eframe::egui;
 
+/// "Seleziona cerchi" › "Dimensioni esatte" counts a circle within this many mm of the diameter
+/// (estimated: the box shows 4 decimals, and drawn or imported circles are rarely closer).
+const CIRCLE_EXACT_TOL: f64 = 0.01;
+
 /// AutoJoinShapes(list, true, 0.05) (on_actionAuto_Join_selected_shapes_triggered 0x100c68ee4).
 pub const AUTO_JOIN_TOL: f64 = 0.05;
 /// Convert to Bitmap resolution, mm per pixel (estimated: 254 dpi).
@@ -23,8 +27,9 @@ pub enum EditDialog {
     Optimize { simplify: f64, join: f64, remove_dups: bool },
     /// "Elimina duplicati": the duplicates found, waiting for a yes
     ConfirmDuplicates { ids: Vec<u64> },
-    /// "Seleziona cerchi" (CircleSelector: "Select circles, optionally by size")
-    Circles { by_size: bool, min: f64, max: f64 },
+    /// "Seleziona cerchi" (CircleSelector; reference picture 61): circles of one diameter
+    /// ("Dimensioni esatte") or from `diameter` to `max` ("Intervallo")
+    Circles { range: bool, diameter: f64, max: f64 },
     /// Opzioni immagine > Traccia immagine (TraceImageDialog; reference pictures 43, 44)
     Trace(Box<crate::tracewin::TraceWin>),
     /// Opzioni immagine > Regola immagine (AdjustImageDialog; reference pictures 41, 42)
@@ -127,6 +132,13 @@ fn same_paths(a: &[Polyline], b: &[Polyline], tol: f64) -> bool {
 
 /// Whether a shape is a circle: an ellipse with equal radii, or a closed outline of 8 points or
 /// more all about as far from their centre (within 2 %, estimated). Its diameter if so.
+/// Whether a circle of diameter `d` is picked: exactly `diameter` (within CIRCLE_EXACT_TOL), or
+/// with `range` anywhere from `diameter` to `max` (either way round).
+fn circle_size_matches(d: f64, range: bool, diameter: f64, max: f64) -> bool {
+    let (lo, hi) = if range { (diameter.min(max), diameter.max(max)) } else { (diameter, diameter) };
+    d >= lo - CIRCLE_EXACT_TOL && d <= hi + CIRCLE_EXACT_TOL
+}
+
 fn circle_diameter(s: &Shape) -> Option<f64> {
     if let Geometry::Ellipse { rx, ry } = s.geom {
         let (a, b) = ((rx * s.sx).abs(), (ry * s.sy).abs());
@@ -508,14 +520,15 @@ impl RayEtch {
         self.status = trf("Forme più piccole: {}", &[&self.selection.len()]);
     }
 
-    /// "Seleziona cerchi": circles, optionally only those with a diameter in [min, max].
-    pub fn select_circles(&mut self, by_size: bool, min: f64, max: f64) {
+    /// "Seleziona cerchi" (reference picture 61): the circles of exactly `diameter` (to within
+    /// CIRCLE_EXACT_TOL), or with `range` those from `diameter` to `max`.
+    pub fn select_circles(&mut self, range: bool, diameter: f64, max: f64) {
         self.selection = self
             .doc
             .shapes
             .iter()
             .filter(|s| self.visible(s))
-            .filter(|s| circle_diameter(s).is_some_and(|d| !by_size || (d >= min - 1e-6 && d <= max + 1e-6)))
+            .filter(|s| circle_diameter(s).is_some_and(|d| circle_size_matches(d, range, diameter, max)))
             .map(|s| s.id)
             .collect();
         self.status = trf("Cerchi selezionati: {}", &[&self.selection.len()]);
@@ -855,7 +868,16 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
         EditDialog::Adjust(_) => tr("Regola Immagine"),
     };
     let mut action: Option<bool> = None;
-    crate::theme::centered(ctx, "editops", egui::Window::new(title).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
+    // each of these windows keeps its own size: sharing one, a tall one (Ottimizza) left the
+    // small ones (Seleziona cerchi) as tall, half empty
+    let key = match &d {
+        EditDialog::CloseTolerance { .. } => "editops_close",
+        EditDialog::Optimize { .. } => "editops_optimize",
+        EditDialog::ConfirmDuplicates { .. } => "editops_dups",
+        EditDialog::Circles { .. } => "editops_circles",
+        EditDialog::Trace(_) | EditDialog::Adjust(_) => "editops",
+    };
+    crate::theme::centered(ctx, key, egui::Window::new(title).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
         ui.set_min_width(360.0);
         match &mut d {
             EditDialog::CloseTolerance { tol } => {
@@ -879,24 +901,29 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
             EditDialog::ConfirmDuplicates { ids } => {
                 ui.label(trf("Trovate {} forme duplicate: vuoi eliminarle?", &[&ids.len()]));
             }
-            EditDialog::Circles { by_size, min, max } => {
-                crate::panels::switch(ui, by_size, tr("Solo cerchi di questa dimensione"));
-                ui.add_enabled_ui(*by_size, |ui| {
-                    egui::Grid::new("circ").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                        ui.label(tr("Diametro minimo"));
-                        ui.add(crate::i18n::dv(min).speed(0.1).range(0.0..=10000.0).max_decimals(2).suffix(" mm"));
-                        ui.end_row();
-                        ui.label(tr("Diametro massimo"));
-                        ui.add(crate::i18n::dv(max).speed(0.1).range(0.0..=10000.0).max_decimals(2).suffix(" mm"));
-                        ui.end_row();
-                    });
+            EditDialog::Circles { range, diameter, max } => {
+                // laid out like the original's (picture 61): Diametro, Diametro max (only for a
+                // range), then Dimensioni esatte / Intervallo
+                egui::Grid::new("circ").num_columns(2).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
+                    ui.label(tr("Diametro"));
+                    ui.add(crate::i18n::dv(diameter).speed(0.1).range(0.0..=10000.0).fixed_decimals(4).update_while_editing(false));
+                    ui.end_row();
+                    ui.add_enabled(*range, egui::Label::new(tr("Diametro max")));
+                    ui.add_enabled(*range, crate::i18n::dv(max).speed(0.1).range(0.0..=10000.0).fixed_decimals(4).update_while_editing(false));
+                    ui.end_row();
+                });
+                ui.horizontal(|ui| {
+                    ui.radio_value(range, false, tr("Dimensioni esatte"));
+                    ui.radio_value(range, true, crate::i18n::range_word());
                 });
             }
             EditDialog::Trace(_) => {}
             EditDialog::Adjust(_) => {}
         }
         ui.add_space(8.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // the buttons' row is one line high (a right-to-left layout alone took the whole height
+        // and stretched the window, the person saw it half empty)
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ok = if matches!(d, EditDialog::ConfirmDuplicates { .. }) { tr("Elimina") } else { tr("OK") };
             if ui.add(egui::Button::new(egui::RichText::new(ok).strong()).min_size(vec2(96.0, 26.0))).clicked() {
                 action = Some(true);
@@ -904,7 +931,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
             if ui.add(egui::Button::new(crate::i18n::cancel()).min_size(vec2(96.0, 26.0))).clicked() {
                 action = Some(false);
             }
-        });
+        }));
     });
     if !open && action.is_none() {
         action = Some(false);
@@ -925,7 +952,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                     app.dirty = true;
                     app.status = trf("Forme duplicate eliminate: {}", &[&n]);
                 }
-                EditDialog::Circles { by_size, min, max } => app.select_circles(*by_size, *min, *max),
+                EditDialog::Circles { range, diameter, max } => app.select_circles(*range, *diameter, *max),
                 EditDialog::Trace(_) => {}
                 EditDialog::Adjust(_) => {}
             }
@@ -983,6 +1010,19 @@ mod tests {
         let xs: Vec<f64> = loops[0].iter().map(|p| p.0).collect();
         assert_eq!(xs.iter().cloned().fold(f64::MAX, f64::min), 1.0);
         assert_eq!(xs.iter().cloned().fold(0.0, f64::max), 4.0);
+    }
+
+    /// Seleziona cerchi (picture 61): "Dimensioni esatte" picks only the diameter typed,
+    /// "Intervallo" everything from Diametro to Diametro max.
+    #[test]
+    fn circle_sizes() {
+        assert!(circle_size_matches(5.0, false, 5.0, 10.0));
+        assert!(circle_size_matches(5.005, false, 5.0, 10.0));
+        assert!(!circle_size_matches(7.0, false, 5.0, 10.0));
+        assert!(circle_size_matches(7.0, true, 5.0, 10.0));
+        assert!(circle_size_matches(10.0, true, 5.0, 10.0));
+        assert!(!circle_size_matches(12.0, true, 5.0, 10.0));
+        assert!(circle_size_matches(7.0, true, 10.0, 5.0));
     }
 
     #[test]

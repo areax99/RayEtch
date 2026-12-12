@@ -202,6 +202,19 @@ pub fn dv<'a, N: eframe::egui::emath::Numeric>(value: &'a mut N) -> eframe::egui
         .custom_parser(|s| s.trim().replace(',', ".").parse::<f64>().ok())
 }
 
+/// "Intervallo" as a range of sizes ("Seleziona cerchi"): the same Italian word as the line
+/// interval, which other languages say differently.
+pub fn range_word() -> &'static str {
+    match current() {
+        Lang::It => "Intervallo",
+        Lang::En => "Range",
+        Lang::Es => "Rango",
+        Lang::De => "Bereich",
+        Lang::Fr => "Plage",
+        Lang::Zh => "范围",
+    }
+}
+
 /// "Annulla" as the Cancel button of a dialog (the same Italian word as Undo).
 pub fn cancel() -> &'static str {
     match current() {
@@ -259,6 +272,19 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("Con tempo punto 0 ms il laser non si accende: imposta un tempo.", ["With a dot time of 0 ms the laser doesn't fire: set a time.", "Con un tiempo de punto de 0 ms el láser no se enciende: establece un tiempo.", "Bei einer Punktzeit von 0 ms feuert der Laser nicht: lege eine Zeit fest.", "Avec une durée de point de 0 ms, le laser ne tire pas : définissez une durée."]),
     ("RayEtch è aperto dalla cartella in cui è stato scaricato, e macOS non permette di sostituire quella copia nemmeno con la password. L'aggiornamento va nella cartella Applicazioni: da lì in poi apri RayEtch da Applicazioni.", ["RayEtch is running from the folder it was downloaded to, and macOS doesn't allow that copy to be replaced, even with the password. The update goes to the Applications folder: from then on, open RayEtch from Applications.", "RayEtch se ha abierto desde la carpeta en la que se descargó, y macOS no permite sustituir esa copia ni siquiera con la contraseña. La actualización va a la carpeta Aplicaciones: a partir de entonces abre RayEtch desde Aplicaciones.", "RayEtch läuft aus dem Ordner, in den es heruntergeladen wurde, und macOS erlaubt nicht, diese Kopie zu ersetzen, auch nicht mit dem Passwort. Das Update wird im Ordner Programme installiert: öffne RayEtch danach aus Programme.", "RayEtch est ouvert depuis le dossier où il a été téléchargé, et macOS ne permet pas de remplacer cette copie, même avec le mot de passe. La mise à jour va dans le dossier Applications : ouvrez ensuite RayEtch depuis Applications."]),
     ("La potenza minima serve solo alle immagini in Scala di grigi o Pass-through: le altre modalità incidono alla potenza massima.", ["Min power is only used by images in Grayscale or Pass-through: the other modes engrave at max power.", "La potencia mínima solo la usan las imágenes en Escala de grises o Paso directo: los demás modos graban a la potencia máxima.", "Die minimale Leistung wird nur von Bildern in Graustufen oder Durchreichen genutzt: die anderen Modi gravieren mit maximaler Leistung.", "La puissance minimale ne sert qu'aux images en Niveaux de gris ou Transfert direct : les autres modes gravent à la puissance maximale."]),
+    ("Fessure trovate: {}", ["Slots found: {}", "Ranuras encontradas: {}", "Gefundene Schlitze: {}", "Fentes trouvées : {}"]),
+    ("Ridimensiona le fessure", ["Resize slots", "Redimensionar ranuras", "Schlitze anpassen", "Redimensionner les fentes"]),
+    ("Spessore del vecchio materiale", ["Old material thickness", "Grosor del material anterior", "Alte Materialstärke", "Épaisseur de l'ancien matériau"]),
+    ("Spessore del nuovo materiale", ["New material thickness", "Grosor del material nuevo", "Neue Materialstärke", "Épaisseur du nouveau matériau"]),
+    ("Tolleranza:", ["Tolerance:", "Tolerancia:", "Toleranz:", "Tolérance :"]),
+    ("Regola:", ["Adjust:", "Ajustar:", "Anpassen:", "Ajuster :"]),
+    ("Profondità della fessura", ["Slot depth", "Profundidad de la ranura", "Schlitztiefe", "Profondeur de la fente"]),
+    ("Larghezza della fessura", ["Slot width", "Ancho de la ranura", "Schlitzbreite", "Largeur de la fente"]),
+    ("Altezza linguetta", ["Tab height", "Altura de la lengüeta", "Laschenhöhe", "Hauteur de la languette"]),
+    ("Applica", ["Apply", "Aplicar", "Anwenden", "Appliquer"]),
+    ("Diametro", ["Diameter", "Diámetro", "Durchmesser", "Diamètre"]),
+    ("Diametro max", ["Max diameter", "Diámetro máx.", "Max. Durchmesser", "Diamètre max"]),
+    ("Dimensioni esatte", ["Exact size", "Tamaño exacto", "Genaue Größe", "Taille exacte"]),
     ("Numero del marker: da 0 a {}", ["Marker number: 0 to {}", "Número del marcador: de 0 a {}", "Markernummer: 0 bis {}", "Numéro du marqueur : de 0 à {}"]),
     // Generatore test del materiale: built-in presets
     ("CO2 - Test di taglio", ["CO2 - Cut test", "CO2 - Prueba de corte", "CO2 - Schneidtest", "CO2 - Test de découpe"]),

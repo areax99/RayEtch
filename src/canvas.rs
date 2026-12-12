@@ -993,8 +993,8 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
             }
 
         }
-        Tool::Warp => crate::toolsmenu::canvas_warp(app, &resp, &painter, &xf),
-        Tool::Tangent => crate::toolsmenu::canvas_tangent(app, &resp, &painter, &xf, hover, tol),
+        Tool::Warp => crate::toolsmenu::canvas_warp(app, &resp, &xf),
+        Tool::Tangent => crate::toolsmenu::canvas_tangent(app, &resp, &xf, hover, tol),
         Tool::TwoPoint => crate::organize::canvas_two_point(app, &resp, &painter, &xf, hover),
         Tool::Trim => {
             // the piece under the pointer, unsnapped; Ctrl/Cmd: no joining; Shift: to the selected layer
@@ -1438,6 +1438,15 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     if app.tool == Tool::Nodes {
         crate::curves::draw_nodes(app, &painter, &xf);
     }
+    // the warp's control points and the tangent circle's lines, over the shapes
+    if app.tool == Tool::Warp {
+        crate::toolsmenu::draw_warp(app, &painter, &xf);
+    }
+    if app.tool == Tool::Tangent {
+        crate::toolsmenu::draw_tangent(app, &painter, &xf, hover);
+    }
+    // "Ridimensiona le fessure": the slots it would change, while its window is open
+    crate::toolsmenu::draw_slot_preview(app, &painter, &xf);
     // the start of every outline and its direction, while setting start points
     if app.tool == Tool::StartPoint {
         crate::shapetools::draw_starts(app, &painter, &xf);

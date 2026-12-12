@@ -398,7 +398,7 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
             "flash_layer" => app.flash_layer(ctx.input(|i| i.time)),
             "select_contained" => app.select_contained(),
             "select_smaller" => app.select_smaller(),
-            "select_circles" => app.edit_dialog = Some(crate::editops::EditDialog::Circles { by_size: false, min: 0.0, max: 100.0 }),
+            "select_circles" => app.edit_dialog = Some(crate::editops::EditDialog::Circles { range: false, diameter: 5.0, max: 10.0 }),
             "img_trace" => app.open_trace(),
             "img_adjust" => app.open_adjust(),
             "img_replace" => app.replace_image(),
@@ -458,7 +458,7 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
             "trace_files" => app.trace_files(),
             "text_on_path" => app.text_on_path(),
             "img_crop" => app.crop_image(),
-            "resize_slots" => app.slot_dialog = Some(crate::toolsmenu::SlotDialog { width: 3.0, new_width: 3.2, tol: 0.1 }),
+            "resize_slots" => app.slot_dialog = Some(app.slot_last.clone()),
             "warp4" => app.start_warp(2),
             "warp16" => app.start_warp(4),
             "tangent_circle" => {
