@@ -1412,6 +1412,10 @@ impl RayEtch {
             }
             return;
         }
+        if self.job_progress.is_some() {
+            self.status = tr("Un lavoro è già in corso: attendi che finisca o fermalo.").into();
+            return;
+        }
         let lines = crate::gcode::sendable_lines(&g);
         let n = lines.len();
         let sim = crate::gcode::Job::sim_for(&self.doc);
@@ -1438,6 +1442,10 @@ impl RayEtch {
     pub fn run_gcode_file(&mut self) {
         if self.connected.is_none() {
             self.status = tr("Nessun laser trovato: collegalo con il cavo USB.").into();
+            return;
+        }
+        if self.job_progress.is_some() {
+            self.status = tr("Un lavoro è già in corso: attendi che finisca o fermalo.").into();
             return;
         }
         if let Some(p) = rfd::FileDialog::new().add_filter("G-code", &["gc", "nc", "gcode", "txt"]).pick_file() {
@@ -1558,6 +1566,12 @@ impl RayEtch {
             self.status = tr("Nessun laser collegato.").into();
             return;
         }
+        // during a job these lines would wait behind it and run when it ends (a jog, a frame,
+        // Home…): refused instead, as the original greys these out while the laser is busy
+        if self.job_progress.is_some() {
+            self.status = tr("Lavoro in corso: i comandi manuali tornano disponibili quando finisce o lo fermi.").into();
+            return;
+        }
         self.laser.send(Cmd::Lines(lines, false));
     }
 
@@ -1635,14 +1649,34 @@ impl RayEtch {
                 }
                 Ev::Sent(l) => self.push_console(format!("> {l}")),
                 Ev::Progress(a, b) => self.job_progress = Some((a, b.max(1))),
-                Ev::JobDone => {
+                Ev::JobDone(errors) => {
                     self.job_progress = None;
-                    self.status = tr("Lavoro terminato").into();
-                    self.push_console(tr("Lavoro terminato").into());
+                    self.paused = false;
+                    let m: String = if errors == 0 { tr("Lavoro terminato").into() } else { trf("Lavoro terminato con {} errori: vedi la Console", &[&errors]) };
+                    self.status = m.clone();
+                    self.push_console(m);
+                }
+                Ev::JobFailed(m) => {
+                    self.job_progress = None;
+                    self.paused = false;
+                    self.status = m.clone();
+                    self.push_console(m);
                 }
                 Ev::Status { state, pos, work } => {
                     if !self.autocon.verified {
                         self.mark_laser_found();
+                    }
+                    // Pausa / Riprendi follow the laser itself: a hold from its own button, or the
+                    // door opened ("Door opened - automatically paused.", MainWindow::timerEvent)
+                    if self.job_progress.is_some() {
+                        if state.starts_with("Door") && !self.paused {
+                            self.status = tr("Sportello aperto: lavoro in pausa automatica.").into();
+                        }
+                        if state.starts_with("Hold") || state.starts_with("Door") {
+                            self.paused = true;
+                        } else if state.starts_with("Run") {
+                            self.paused = false;
+                        }
                     }
                     self.machine_state = state;
                     // "Coordinate della macchina" (device settings): show the machine position;

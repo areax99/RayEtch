@@ -23,7 +23,11 @@ pub enum Ev {
     Received(String),
     Sent(String),
     Progress(usize, usize),
-    JobDone,
+    /// The job has run to the end and the head has stopped (GRBL back to Idle); the number of
+    /// lines GRBL refused with an error along the way
+    JobDone(usize),
+    /// The job was cut short by the laser (alarm, restart): why, for the person
+    JobFailed(String),
     /// `pos`: the machine position (MPos); `work`: the work position (WPos). GRBL reports one of
     /// them; the other comes from the last work offset (WCO) it sent.
     Status { state: String, pos: Option<[f64; 2]>, work: Option<[f64; 2]> },
@@ -53,8 +57,9 @@ impl Laser {
     }
 }
 
-/// Stop: how long the feed hold has to slow the head before the reset (estimated).
-pub const STOP_HOLD_MS: u64 = 300;
+/// Stop: the longest wait for the feed hold to bring the head to a halt ("Hold:0") before the
+/// reset (estimated; a fast head with low acceleration needs more than a fixed 300 ms).
+pub const STOP_HOLD_MAX_MS: u64 = 3000;
 /// Stop: the longest wait for GRBL to restart after the reset (ESP32 boards take a few seconds).
 pub const RESET_WAIT_MS: u64 = 4000;
 
@@ -68,18 +73,101 @@ pub const RX_BUFFER: usize = 127;
 /// After opening a port, how long to wait for the answers to the wake-up line (estimated).
 pub const CONNECT_SETTLE_MS: u64 = 250;
 
-/// Whether `line` can go out now, given the lines sent and not yet answered (their bytes, newline
-/// included, and whether each is a "$" command). A "$" system command (settings, unlock, homing)
-/// goes alone: GRBL writes settings to EEPROM and must not receive more meanwhile.
-pub fn can_send(line: &str, in_flight: &VecDeque<(usize, bool)>, buffer: usize) -> bool {
+/// The end of a job waits for GRBL to report Idle (the original's WaitForIdleStatus 0x100606424):
+/// an "ok" only means a line is in the planner, and the head can still have seconds of moves
+/// queued. Status is asked this often meanwhile, and an Idle counts only after this long (so a
+/// report asked before the last line was planned isn't taken for the end).
+pub const DRAIN_POLL_MS: u64 = 150;
+pub const DRAIN_MIN_MS: u64 = 250;
+/// No answer at all (not even to "?") for this long: the console says the laser isn't answering.
+pub const SILENT_WARN_SECS: u64 = 5;
+/// The longest a write to the port may keep retrying (a full USB buffer) before the link is lost.
+pub const WRITE_RETRY_MS: u64 = 2000;
+
+/// A line sent and not yet answered.
+pub struct Sent {
+    /// bytes in GRBL's buffer (newline included)
+    pub bytes: usize,
+    /// a "$" system command
+    pub sys: bool,
+    /// its number in the job (1-based), 0 outside a job
+    pub n: usize,
+    pub text: String,
+}
+
+/// Whether `line` can go out now, given the lines sent and not yet answered. A "$" system command
+/// (settings, unlock, homing) goes alone: GRBL writes settings to EEPROM and must not receive more
+/// meanwhile.
+pub fn can_send(line: &str, in_flight: &VecDeque<Sent>, buffer: usize) -> bool {
     if in_flight.is_empty() {
         return true;
     }
-    if line.starts_with('$') || in_flight.iter().any(|(_, sys)| *sys) {
+    if line.starts_with('$') || in_flight.iter().any(|s| s.sys) {
         return false;
     }
-    let used: usize = in_flight.iter().map(|(n, _)| n).sum();
+    let used: usize = in_flight.iter().map(|s| s.bytes).sum();
     used + line.len() + 1 <= buffer
+}
+
+/// Errors that aren't a fault (Protocol_GRBL::ErrorIsOK 0x10062bea0): error:15, a jog past the
+/// machine's travel, which GRBL simply ignores.
+pub fn error_is_ok(line: &str) -> bool {
+    line.starts_with("error:15")
+}
+
+/// What a GRBL 1.1 error code means (the original keeps its own list, ParseErrorCode 0x100609a00).
+pub fn error_text(code: u32) -> &'static str {
+    match code {
+        1 => tr("comando non riconosciuto (manca la lettera)"),
+        2 => tr("numero mancante o non valido"),
+        3 => tr("comando $ non riconosciuto"),
+        8 => tr("comando non accettato mentre il laser non è fermo"),
+        9 => tr("comandi bloccati: il laser è in allarme o va sbloccato ($X)"),
+        10 => tr("limiti software attivi ma senza Home"),
+        11 => tr("riga troppo lunga"),
+        13 => tr("sportello aperto"),
+        15 => tr("movimento oltre l'area di lavoro, ignorato"),
+        20 => tr("comando G-code non supportato"),
+        22 => tr("velocità (F) non impostata"),
+        24 | 25 => tr("comando G-code in conflitto sulla stessa riga"),
+        33 => tr("destinazione non valida"),
+        _ => tr("errore del G-code"),
+    }
+}
+
+/// What a GRBL 1.1 alarm code means.
+pub fn alarm_text(code: u32) -> &'static str {
+    match code {
+        1 => tr("finecorsa toccato: posizione persa, serve Home"),
+        2 => tr("il lavoro esce dall'area di lavoro (limiti software)"),
+        3 => tr("reset durante un movimento: posizione persa, serve Home o $X"),
+        4 | 5 => tr("sonda non riuscita"),
+        6..=9 => tr("Home non riuscito: controlla i finecorsa"),
+        10 => tr("finecorsa attivo all'avvio"),
+        _ => tr("allarme del laser"),
+    }
+}
+
+fn code_of(line: &str) -> Option<u32> {
+    line.split(':').nth(1).and_then(|c| c.trim().parse().ok())
+}
+
+/// Write all of `bytes`, retrying while the port is momentarily full (a write can time out on a
+/// slow USB adapter, which used to drop the link or lose a realtime byte).
+fn write_retry(p: &mut Box<dyn serialport::SerialPort>, mut bytes: &[u8]) -> std::io::Result<()> {
+    let end = Instant::now() + Duration::from_millis(WRITE_RETRY_MS);
+    while !bytes.is_empty() {
+        match p.write(bytes) {
+            Ok(0) => {}
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {}
+            Err(e) => return Err(e),
+        }
+        if !bytes.is_empty() && Instant::now() > end {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "write"));
+        }
+    }
+    Ok(())
 }
 
 /// How often the background list of serial ports is refreshed.
@@ -173,8 +261,17 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     let mut job_total = 0usize;
     let mut job_sent = 0usize;
     let mut in_job = false;
-    // the lines sent and not yet answered: their bytes and whether they are "$" commands
-    let mut in_flight: VecDeque<(usize, bool)> = VecDeque::new();
+    // the lines sent and not yet answered
+    let mut in_flight: VecDeque<Sent> = VecDeque::new();
+    // lines of this job GRBL refused
+    let mut job_errors = 0usize;
+    // every line of the job answered: waiting for GRBL to report Idle (since when)
+    let mut draining: Option<Instant> = None;
+    // the last time anything came from the port, whether anything ever did, and whether the
+    // person has been told it went quiet
+    let mut last_rx = Instant::now();
+    let mut heard = false;
+    let mut silent_warned = false;
     let mut rx_buffer = RX_BUFFER;
     let mut buf = String::new();
     // the work coordinate offset GRBL last reported (WCO), to turn MPos into WPos and back
@@ -213,6 +310,12 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             port = Some(p);
                             queue.clear();
                             in_flight.clear();
+                            buf.clear();
+                            in_job = false;
+                            draining = None;
+                            last_rx = Instant::now();
+                            heard = false;
+                            silent_warned = false;
                             // GRBL answers the blank line with "ok"s of its own: nothing goes out
                             // until they are in, so they aren't counted against a sent line
                             resetting_until = Some(Instant::now() + Duration::from_millis(CONNECT_SETTLE_MS));
@@ -245,7 +348,9 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 Cmd::Disconnect => {
                     port = None;
                     queue.clear();
+                    in_flight.clear();
                     in_job = false;
+                    draining = None;
                     emit(Ev::Disconnected(tr("Scollegato").into()), &tx);
                 }
                 Cmd::Lines(lines, is_job) => {
@@ -256,6 +361,8 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             in_job = true;
                             job_total = lines.len();
                             job_sent = 0;
+                            job_errors = 0;
+                            draining = None;
                             // a job started while GRBL is locked in an alarm unlocks it first ($X),
                             // instead of every line being refused with error:9
                             if alarm {
@@ -271,26 +378,48 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 }
                 Cmd::Realtime(b) => {
                     if let Some(p) = port.as_mut() {
-                        let _ = p.write_all(&[b]);
+                        let _ = write_retry(p, &[b]);
                     }
                 }
                 Cmd::StopJob => {
                     queue.clear();
                     in_job = false;
+                    draining = None;
                     in_flight.clear();
                     if let Some(p) = port.as_mut() {
                         // GRBL's safe stop: a feed hold first, so the head slows to a halt and
                         // keeps its position, then the reset. A reset while moving puts GRBL in
                         // ALARM 3 and it refuses every command until $X or $H (the person had
-                        // to press Home and Origine before Avvia worked again)
-                        let _ = p.write_all(b"!");
-                        std::thread::sleep(Duration::from_millis(STOP_HOLD_MS));
-                        let _ = p.write_all(&[crate::gcode::ABORT_BYTE]);
+                        // to press Home and Origine before Avvia worked again). The reset waits
+                        // until GRBL says the hold is complete (Hold:0) or it is idle, not a
+                        // fixed time: a fast head can need longer to slow down
+                        let _ = write_retry(p, b"!");
+                        let end = Instant::now() + Duration::from_millis(STOP_HOLD_MAX_MS);
+                        let mut seen = String::new();
+                        let mut chunk = [0u8; 256];
+                        while Instant::now() < end {
+                            let _ = write_retry(p, b"?");
+                            let t = Instant::now() + Duration::from_millis(50);
+                            while Instant::now() < t {
+                                if let Ok(n) = p.read(&mut chunk) {
+                                    seen.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                                }
+                            }
+                            if seen.contains("<Hold:0") || seen.contains("<Idle") || seen.contains("<Alarm") {
+                                break;
+                            }
+                            // keep only the tail, so a long wait doesn't grow the text
+                            if seen.len() > 512 {
+                                let cut = seen.len() - 128;
+                                seen = seen.get(cut..).unwrap_or("").to_string();
+                            }
+                        }
+                        let _ = write_retry(p, &[crate::gcode::ABORT_BYTE]);
                         // nothing more is sent until GRBL has restarted and greeted
                         resetting_until = Some(Instant::now() + Duration::from_millis(RESET_WAIT_MS));
                         buf.clear();
                     }
-                    emit(Ev::JobDone, &tx);
+                    emit(Ev::JobFailed(tr("Lavoro fermato.").into()), &tx);
                 }
             },
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -301,6 +430,9 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
         let mut chunk = [0u8; 512];
         match p.read(&mut chunk) {
             Ok(n) if n > 0 => {
+                last_rx = Instant::now();
+                heard = true;
+                silent_warned = false;
                 buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
                 while let Some(i) = buf.find('\n') {
                     let line = buf[..i].trim().to_string();
@@ -346,6 +478,12 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         }
                         // only a change is passed on: an idle laser answering "?" every 300 ms made
                         // the window redraw several times a second for nothing (slow on old PCs)
+                        // the end of a job: every line answered and the head stopped
+                        if in_job && draining.is_some_and(|t| t.elapsed() >= Duration::from_millis(DRAIN_MIN_MS)) && state.starts_with("Idle") {
+                            in_job = false;
+                            draining = None;
+                            emit(Ev::JobDone(job_errors), &tx);
+                        }
                         let now = (state.clone(), pos, work);
                         if last_report.as_ref() != Some(&now) {
                             last_report = Some(now);
@@ -355,6 +493,14 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                     }
                     // GRBL greeted after a reset: it takes commands again
                     if line.starts_with("Grbl") || line.starts_with("GrblHAL") {
+                        // a restart nobody asked for during a job (power dip, USB glitch): the
+                        // board has forgotten the lines it had, so the rest can't go on
+                        if in_job && resetting_until.is_none() {
+                            queue.clear();
+                            in_job = false;
+                            draining = None;
+                            emit(Ev::JobFailed(tr("Il laser si è riavviato durante il lavoro: lavoro interrotto. Controlla alimentazione e cavo USB.").into()), &tx);
+                        }
                         resetting_until = None;
                         in_flight.clear();
                         rx_buffer = RX_BUFFER;
@@ -363,13 +509,39 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                     if line.starts_with("ALARM") || line.contains("'$X' to unlock") || line.contains("$X to unlock") {
                         alarm = true;
                     }
-                    if line == "ok" || line.starts_with("error") {
-                        in_flight.pop_front();
+                    let answered = if line == "ok" || line.starts_with("error") { in_flight.pop_front() } else { None };
+                    if line.starts_with("error") {
+                        // said with what it means and the line it answers ("On or near line %1:"
+                        // in the original's CheckIncomingStreamResults 0x100609078)
+                        let what = code_of(&line).map(error_text).unwrap_or("");
+                        let mut msg = if what.is_empty() { line.clone() } else { format!("{line} ({what})") };
+                        if let Some(s) = &answered {
+                            if s.n > 0 {
+                                msg = trf("{} — riga {}: {}", &[&msg, &s.n, &s.text]);
+                            } else {
+                                msg = trf("{} — {}", &[&msg, &s.text]);
+                            }
+                        }
+                        if in_job && !error_is_ok(&line) {
+                            job_errors += 1;
+                        }
+                        emit(Ev::Received(msg), &tx);
+                        continue;
                     }
                     if line.starts_with("ALARM") {
+                        let what = code_of(&line).map(alarm_text).unwrap_or("");
+                        let msg = if what.is_empty() { line.clone() } else { format!("{line} ({what})") };
                         queue.clear();
-                        in_job = false;
                         in_flight.clear();
+                        if in_job {
+                            in_job = false;
+                            draining = None;
+                            emit(Ev::Received(msg.clone()), &tx);
+                            emit(Ev::JobFailed(trf("Lavoro interrotto dal laser: {}", &[&msg])), &tx);
+                        } else {
+                            emit(Ev::Received(msg), &tx);
+                        }
+                        continue;
                     }
                     if line != "ok" || !in_job {
                         emit(Ev::Received(line), &tx);
@@ -397,7 +569,7 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 break;
             }
             let line = queue.pop_front().unwrap();
-            in_flight.push_back((line.len() + 1, line.starts_with('$')));
+            in_flight.push_back(Sent { bytes: line.len() + 1, sys: line.starts_with('$'), n: if in_job { job_sent + 1 } else { 0 }, text: line.clone() });
             batch.push_str(&line);
             batch.push('\n');
             if in_job {
@@ -409,19 +581,24 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 emit(Ev::Sent(line), &tx);
             }
         }
-        if !batch.is_empty() && p.write_all(batch.as_bytes()).is_err() {
+        if !batch.is_empty() && write_retry(p, batch.as_bytes()).is_err() {
             port = None;
             emit(Ev::Disconnected(tr("Collegamento perso").into()), &tx);
             continue;
         }
-        // the job is over when every line has gone out and been answered
-        if in_job && queue.is_empty() && in_flight.is_empty() {
-            in_job = false;
-            emit(Ev::JobDone, &tx);
+        // every line has gone out and been answered: wait for the head to stop (Idle)
+        if in_job && queue.is_empty() && in_flight.is_empty() && draining.is_none() {
+            draining = Some(Instant::now());
         }
-        if last_status.elapsed() > Duration::from_millis(300) {
+        let every = if draining.is_some() { DRAIN_POLL_MS } else { 300 };
+        if last_status.elapsed() > Duration::from_millis(every) {
             last_status = Instant::now();
-            let _ = p.write_all(b"?");
+            let _ = write_retry(p, b"?");
+        }
+        // a laser that answered before and has gone quiet (not even the status) is said once
+        if heard && !silent_warned && last_rx.elapsed() > Duration::from_secs(SILENT_WARN_SECS) {
+            silent_warned = true;
+            emit(Ev::Received(trf("Il laser non risponde da {} secondi: controlla cavo USB e alimentazione.", &[&SILENT_WARN_SECS])), &tx);
         }
     }
 }
@@ -441,7 +618,7 @@ mod tests {
                     Ev::Connected(p) => println!("HW connected {p}"),
                     Ev::Disconnected(r) => println!("HW disconnected {r}"),
                     Ev::Progress(a, b) => println!("HW progress {a}/{b}"),
-                    Ev::JobDone => println!("HW job done"),
+                    Ev::JobDone(_) | Ev::JobFailed(_) => println!("HW job done"),
                     Ev::PortProblem(m) => println!("HW port problem {m}"),
                     Ev::PortDenied(p) => println!("HW port denied {p}"),
                 }
@@ -456,12 +633,13 @@ mod tests {
 
     #[test]
     fn buffered_streaming_fills_grbl_buffer() {
-        let mut f: VecDeque<(usize, bool)> = VecDeque::new();
+        let sent = |bytes: usize, sys: bool| Sent { bytes, sys, n: 0, text: String::new() };
+        let mut f: VecDeque<Sent> = VecDeque::new();
         assert!(can_send("G1 X10S500", &f, RX_BUFFER));
         // 11 lines of 11 bytes (newline included) fit in 127, the 12th waits for an "ok"
         for _ in 0..11 {
             assert!(can_send("G1 X1.2345", &f, RX_BUFFER));
-            f.push_back((11, false));
+            f.push_back(sent(11, false));
         }
         assert!(!can_send("G1 X1.2345", &f, RX_BUFFER));
         f.pop_front();
@@ -470,8 +648,18 @@ mod tests {
         assert!(!can_send("$X", &f, RX_BUFFER));
         f.clear();
         assert!(can_send("$X", &f, RX_BUFFER));
-        f.push_back((3, true));
+        f.push_back(sent(3, true));
         assert!(!can_send("G0 X0", &f, RX_BUFFER));
+    }
+
+    #[test]
+    fn grbl_answers_are_explained() {
+        assert!(error_is_ok("error:15"));
+        assert!(!error_is_ok("error:1"));
+        assert_eq!(code_of("error:22"), Some(22));
+        assert_eq!(code_of("ALARM:3"), Some(3));
+        assert!(!error_text(9).is_empty());
+        assert!(!alarm_text(2).is_empty());
     }
 
     #[test]
@@ -517,7 +705,7 @@ mod tests {
         let run = |l: &Laser, lines: Vec<String>| {
             assert!(lines.iter().all(|x| !x.contains("M3") && !x.contains("M4") && (!x.starts_with("G1") || x.contains("S0"))));
             l.send(Cmd::Lines(lines, true));
-            assert!(wait_for(l, 30, |e| matches!(e, Ev::JobDone)), "job not acknowledged");
+            assert!(wait_for(l, 30, |e| matches!(e, Ev::JobDone(_))), "job not acknowledged");
             std::thread::sleep(Duration::from_millis(400));
             assert!(idle(l), "machine did not return to Idle");
         };
