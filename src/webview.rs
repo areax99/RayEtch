@@ -61,6 +61,77 @@ pub fn save_state(name: &str, f: impl FnOnce(&mut State)) {
     crate::i18n::save_json("web_tools_state.json", &all);
 }
 
+/// Where the tool windows keep the sites' data (sign-ins, cookies, local storage) between
+/// openings: a folder beside the settings, shared by every tool. The system web engines are asked
+/// for it on Windows and Linux; on macOS WebKit keeps the app's own store.
+pub const DATA_DIR: &str = "webtools-data";
+/// The sites' cookies saved by RayEtch itself, so a sign-in survives the window closing: the web
+/// engines drop "session" cookies (no expiry, used by most sign-ins) when the window process ends,
+/// and may not have written the newest ones yet (the person, 20 December 2026).
+pub const COOKIES_FILE: &str = "web_tools_cookies.json";
+/// While browsing, the cookies are written down at most this often (and always on closing).
+pub const COOKIE_SAVE_EVERY_SECS: u64 = 30;
+
+/// The saved cookies, in their header form ("name=value; Domain=…; Path=…; Expires=…").
+pub fn load_cookies() -> Vec<String> {
+    crate::i18n::load_json(COOKIES_FILE).unwrap_or_default()
+}
+
+/// Save the cookies (kept to the person's account only: they carry the sign-ins).
+pub fn save_cookies(cookies: &[String]) {
+    crate::i18n::save_json(COOKIES_FILE, &cookies);
+    #[cfg(unix)]
+    if let Some(p) = crate::i18n::settings_file(COOKIES_FILE) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+/// Whether a saved cookie (header form) is still good at `now` (seconds since 1970): one with an
+/// Expires date in the past is dropped, one without (a session cookie) is kept.
+pub fn cookie_alive(c: &wry::cookie::Cookie<'_>, now: i64) -> bool {
+    match c.expires_datetime() {
+        Some(t) => t.unix_timestamp() > now,
+        None => true,
+    }
+}
+
+/// Same name, domain and path: the same cookie.
+fn same_cookie(a: &wry::cookie::Cookie<'_>, b: &wry::cookie::Cookie<'_>) -> bool {
+    let dom = |c: &wry::cookie::Cookie<'_>| c.domain().unwrap_or("").trim_start_matches('.').to_ascii_lowercase();
+    a.name() == b.name() && dom(a) == dom(b) && a.path().unwrap_or("/") == b.path().unwrap_or("/")
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Put back the saved cookies the web engine has lost (it keeps the newer copy of any it still has).
+fn restore_cookies(view: &wry::WebView) {
+    let have = view.cookies().unwrap_or_default();
+    let now = unix_now();
+    for s in load_cookies() {
+        let Ok(c) = wry::cookie::Cookie::parse(s) else { continue };
+        if cookie_alive(&c, now) && !have.iter().any(|h| same_cookie(h, &c)) {
+            let _ = view.set_cookie(&c);
+        }
+    }
+}
+
+/// Write down the web engine's cookies as they are now.
+fn store_cookies(view: &wry::WebView) {
+    let Ok(all) = view.cookies() else { return };
+    let now = unix_now();
+    let mut out: Vec<String> = Vec::new();
+    for c in all.iter().filter(|c| cookie_alive(c, now)) {
+        // Max-Age counts from when it is read back, so only the absolute Expires is kept
+        let mut c = c.clone();
+        c.set_max_age(None);
+        out.push(c.to_string());
+    }
+    save_cookies(&out);
+}
+
 /// The host of an address, without "www.".
 #[allow(dead_code)]
 pub fn host(url: &str) -> String {
@@ -118,6 +189,14 @@ pub fn run(spec_json: &str) {
     use wry::{NewWindowResponse, Rect, WebViewBuilder};
 
     let Ok(spec) = serde_json::from_str::<Spec>(spec_json) else { return };
+    // Linux: WebKitGTK 2.42 and later draw pages through DMA-BUF buffers, which hang or blank
+    // heavy pages (Cuttle's editor) with several graphics drivers; the older path is steadier.
+    // The person can still choose with the variable set before starting RayEtch
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // the tool window is a process of its own and no other thread is running yet
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     const BAR: f64 = 38.0;
     #[derive(Debug)]
     enum Ev {
@@ -195,8 +274,15 @@ label{{display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer
     let pending: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
     let (p_nav, p_dl, p_done) = (proxy.clone(), proxy.clone(), proxy.clone());
     let (pend_a, pend_b) = (pending.clone(), pending.clone());
-    let mut b = WebViewBuilder::new()
-        .with_url(&start)
+    // the sites' data in a folder of RayEtch's own that stays (sign-ins included)
+    let data_dir = crate::i18n::settings_file(DATA_DIR);
+    if let Some(d) = &data_dir {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let mut web_ctx = wry::WebContext::new(data_dir);
+    // the page loads once the saved cookies are back in (below), so the site sees the sign-in
+    let mut b = WebViewBuilder::new_with_web_context(&mut web_ctx)
+        .with_url("about:blank")
         .with_bounds(bounds(size[0], size[1], false))
         .with_devtools(false)
         // every page opens here, sign-in pages included: nothing goes to the system browser
@@ -247,6 +333,8 @@ if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})(
         b = b.with_initialization_script(js);
     }
     let Ok(view) = b.build_in(&window) else { return };
+    restore_cookies(&view);
+    let _ = view.load_url(&start);
     // tells the main window the tool window is up (otherwise it falls back to the system browser)
     println!("READY");
 
@@ -254,7 +342,10 @@ if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})(
     let home = spec.home.clone();
     let downloading = spec.downloading.clone();
     let mut last_url = start;
+    let mut last_cookie_save = std::time::Instant::now();
     event_loop.run(move |event, _, flow| {
+        // the sites' data folder lives as long as the window
+        let _ = &web_ctx;
         *flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::Resized(s), .. } => {
@@ -268,6 +359,7 @@ if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})(
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 let s = window.inner_size().to_logical::<f64>(window.scale_factor());
                 let url = last_url.clone();
+                store_cookies(&view);
                 save_state(&name, |st| {
                     st.last_url = url;
                     st.size = [s.width, s.height];
@@ -293,6 +385,15 @@ if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})(
             Event::UserEvent(Ev::Url(u)) => {
                 let shown = serde_json::to_string(&u).unwrap_or_default();
                 let _ = bar.evaluate_script(&format!("var e=document.getElementById('u');if(document.activeElement!==e)e.value={shown}"));
+                // page changes write the cookies down too, now and then, so a sign-in isn't lost
+                // if the window doesn't close normally. Not on Linux: there reading the cookies
+                // runs GTK's loop inside this one, and doing it on every page change made Cuttle
+                // hang while browsing (the person, 21 December 2026); WebKitGTK keeps the lasting
+                // cookies in its own file, and the rest are written on closing
+                if !cfg!(target_os = "linux") && last_cookie_save.elapsed() >= std::time::Duration::from_secs(COOKIE_SAVE_EVERY_SECS) {
+                    store_cookies(&view);
+                    last_cookie_save = std::time::Instant::now();
+                }
                 last_url = u;
             }
             Event::UserEvent(Ev::Downloading(n)) => {
@@ -310,6 +411,19 @@ if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_sign_in_cookies_come_back() {
+        let c = wry::cookie::Cookie::parse("sid=abc123; Domain=cuttle.xyz; Path=/; Secure; HttpOnly; Expires=Wed, 01 Jan 2100 00:00:00 GMT").unwrap();
+        let back = wry::cookie::Cookie::parse(c.to_string()).unwrap();
+        assert!(same_cookie(&c, &back));
+        assert_eq!(back.value(), "abc123");
+        assert!(cookie_alive(&back, unix_now()));
+        // a session cookie (no expiry) is kept, an expired one dropped
+        assert!(cookie_alive(&wry::cookie::Cookie::parse("s=1; Path=/").unwrap(), unix_now()));
+        let old = wry::cookie::Cookie::parse("o=1; Expires=Thu, 01 Jan 2015 00:00:00 GMT").unwrap();
+        assert!(!cookie_alive(&old, unix_now()));
+    }
 
     #[test]
     fn web_tool_keeps_to_its_domains() {
