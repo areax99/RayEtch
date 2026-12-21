@@ -203,6 +203,9 @@ fn basic_tab(ui: &mut egui::Ui, d: &mut Device, edit_checklist: &mut bool, sel_r
                 ui.label(tr("Potenza dinamica"));
                 switch(ui, &mut d.dynamic_power, tr("M4 (spenta: M3 potenza costante)"));
                 ui.end_row();
+                ui.label(tr("Asse Z"));
+                switch(ui, &mut d.enable_z, tr("Abilita asse Z (offset Z dei livelli, prova messa a fuoco)"));
+                ui.end_row();
                 ui.label(tr("Aria compressa"));
                 switch(ui, &mut d.air_assist_m7, tr("Usa M7 invece di M8"));
                 ui.end_row();

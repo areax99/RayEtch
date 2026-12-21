@@ -1,6 +1,7 @@
-//! The Strumenti laser menu (reference picture 32): Stampa e taglia, Gestisci telecamere,
-//! Impostazione rotazione, the two tests, Distorsione conica, Gestisci dispositivi and
-//! Impostazioni periferica.
+//! The Strumenti laser menu (reference picture 32 and the person's picture 68): Stampa e
+//! taglia, Gestisci telecamere, Impostazione rotazione, Prova messa a fuoco, the two tests, Trova
+//! centro, Distorsione conica, Gestisci dispositivi, Impostazioni periferica and Impostazioni
+//! macchina (the last ones in machine_tools.rs and lasertest_ui.rs).
 //!
 //! Stampa e taglia follows the original's MainWindow handlers: Set_First_Target 0x100c84e68 and
 //! Set_Second_Target 0x100c850e0 (PnCController::SetTargetA/B: the one selected shape and the laser's
@@ -41,12 +42,15 @@ pub fn rows(can: &dyn Fn(&str) -> bool) -> Vec<FileRow> {
         FileRow::Sep,
         it("rotary", tr("Impostazione rotazione"), if mac { "⇧⌘R" } else { "Ctrl+Maiusc+R" }),
         FileRow::Sep,
+        it("focus_test", tr("Prova messa a fuoco"), ""),
         it("interval_test", tr("Test di intervallo"), ""),
         it("material_test", tr("Test del materiale"), ""),
+        it("center_finder", tr("Trova centro"), ""),
         it("taper", tr("Distorsione conica"), ""),
         FileRow::Sep,
         it("devices", tr("Gestisci dispositivi"), if mac { "⌥⇧D" } else { "Alt+Maiusc+D" }),
         it("device", tr("Impostazioni periferica"), ""),
+        it("machine_settings", tr("Impostazioni macchina"), ""),
     ]
 }
 
@@ -95,7 +99,7 @@ impl PrintCut {
 
 /// Machine position → design position (the inverse of the absolute-coordinates output: the same
 /// flips for the origin corner).
-fn machine_to_design(app: &RayEtch, m: P2) -> P2 {
+pub fn machine_to_design(app: &RayEtch, m: P2) -> P2 {
     use crate::model::OriginCorner::*;
     let d = &app.doc.device;
     let x = match d.origin {
@@ -743,6 +747,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     rotary_window(app, ctx);
     taper_window(app, ctx);
     cameras_window(app, ctx);
+    crate::machine_tools::windows(app, ctx);
 }
 
 #[cfg(test)]

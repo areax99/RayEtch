@@ -1462,7 +1462,7 @@ fn num_d(v: f64, decimals: usize) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
-fn num(v: f64) -> String {
+pub fn num(v: f64) -> String {
     num_d(v, COORD_DECIMALS)
 }
 
@@ -1476,6 +1476,12 @@ pub fn jog_line(absolute: bool, x: f64, y: f64, speed_mm_min: f64) -> String {
         num(y),
         num_d(speed_mm_min, F_DECIMALS)
     )
+}
+
+/// A Z move by `dz` mm with the beam off: always relative (the job's Z is counted from where it
+/// started), then back to absolute positioning when the job uses it.
+fn z_move(dz: f64, relative: bool) -> String {
+    if relative { format!("G0 Z{}\n", num(dz)) } else { format!("G91\nG0 Z{}\nG90\n", num(dz)) }
 }
 
 /// GRBL "set origin": one `G10 L20 P1 <axis>0` per axis (Protocol_GRBL::ZeroAxis 0x10062bd88).
@@ -1577,6 +1583,7 @@ pub fn write_gcode(doc: &Document, job: &Job, opts: &JobOptions) -> String {
     let mut last_f: Option<f64> = None;
     let mut last_s: Option<f64> = None;
     let mut air_on = false;
+    let mut cur_z = 0.0f64;
     let mut section_iter = job.sections.iter().peekable();
     for (i, m) in job.moves.iter().enumerate() {
         while let Some(&&(layer, pass, passes, start)) = section_iter.peek() {
@@ -1598,6 +1605,15 @@ pub fn write_gcode(doc: &Document, job: &Job, opts: &JobOptions) -> String {
                 out.push_str(air_cmd(cs.air, d.air_assist_m7));
                 out.push('\n');
                 air_on = cs.air;
+            }
+            // a Z axis: the layer's Z offset moves the head, relative to where the job started
+            // (the focus test sets it to minus each line's height; sign *estimated*)
+            if d.enable_z {
+                let z = -cs.z_offset;
+                if (z - cur_z).abs() >= MOVE_EPS {
+                    out.push_str(&z_move(z - cur_z, relative));
+                    cur_z = z;
+                }
             }
         }
         // Dot mode: rapid to the dot, then fire standing still. GRBL keeps the beam on during a
@@ -1662,6 +1678,10 @@ pub fn write_gcode(doc: &Document, job: &Job, opts: &JobOptions) -> String {
     }
     out.push_str(air_cmd(false, d.air_assist_m7));
     out.push('\n');
+    // the head back to the height it started at
+    if cur_z.abs() >= MOVE_EPS {
+        out.push_str(&z_move(-cur_z, relative));
+    }
     out.push_str("G1 S0\n");
     out.push_str(laser_cmd(false, d.dynamic_power));
     out.push('\n');
@@ -1678,7 +1698,8 @@ pub fn write_gcode(doc: &Document, job: &Job, opts: &JobOptions) -> String {
         StartFrom::AbsoluteCoords => {
             out.push_str("G90\n");
             out.push_str("; return to user-defined finish pos\n");
-            out.push_str("G0 X0 Y0\n");
+            let f = d.finish_pos.unwrap_or([0.0, 0.0]);
+            out.push_str(&format!("G0 X{} Y{}\n", num(f[0]), num(f[1])));
         }
     }
     out.push_str("M2\n");

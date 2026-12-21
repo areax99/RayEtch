@@ -425,6 +425,77 @@ fn axis_title(a: &Axis) -> String {
     if a.param.unit().is_empty() { a.param.label().to_string() } else { format!("{} ({})", a.param.label(), a.param.unit()) }
 }
 
+// ---------------------------------------------------------------- focus test
+
+/// Prova messa a fuoco defaults, FocusTest::showEvent 0x100d1ce24 (FocusTest_StartZ 0,
+/// FocusTest_EndZ 10, FocusTest_Speed 50 mm/s shown as mm/min, FocusTest_MinPower 10,
+/// FocusTest_MaxPower 20, FocusTest_Steps 20).
+pub const FT_START_Z: f64 = 0.0;
+pub const FT_END_Z: f64 = 10.0;
+pub const FT_SPEED_MM_MIN: f64 = 3000.0;
+pub const FT_MIN_POWER: f64 = 10.0;
+pub const FT_MAX_POWER: f64 = 20.0;
+pub const FT_STEPS: u32 = 20;
+/// FocusTest::Generate 0x100d1dd14: one line per step, 20 mm long (centre ± 10), 3 mm apart,
+/// its height written 0.5 mm past its end, turned 90°, in letters 2.5 mm tall.
+pub const FT_LINE_LEN: f64 = 20.0;
+pub const FT_PITCH: f64 = 3.0;
+pub const FT_LABEL_GAP: f64 = 0.5;
+pub const FT_LABEL_HEIGHT: f64 = 2.5;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FocusTest {
+    pub start_z: f64,
+    pub end_z: f64,
+    pub speed: f64,
+    pub min_power: f64,
+    pub max_power: f64,
+    pub steps: u32,
+}
+
+impl Default for FocusTest {
+    fn default() -> Self {
+        Self { start_z: FT_START_Z, end_z: FT_END_Z, speed: FT_SPEED_MM_MIN, min_power: FT_MIN_POWER, max_power: FT_MAX_POWER, steps: FT_STEPS }
+    }
+}
+
+impl FocusTest {
+    /// The Z height of line `k` (0 ..= steps): from Start Z to End Z in equal steps.
+    pub fn z_at(&self, k: u32) -> f64 {
+        let n = self.steps.max(1);
+        self.start_z + k as f64 * (self.end_z - self.start_z) / n as f64
+    }
+
+    /// Steps + 1 lines side by side, centred on the bed, each on its own layer with the Z offset
+    /// of its height (Generate sets the layer's Z offset to minus the height, +0x34).
+    pub fn build(&self, base: &Document) -> Document {
+        let mut doc = test_doc(base);
+        let n = self.steps.max(1) + 1;
+        let cx = base.device.width * 0.5;
+        let cy = base.device.height * 0.5;
+        let x0 = cx - (n as f64 - 1.0) * FT_PITCH * 0.5;
+        let half = FT_LINE_LEN * 0.5;
+        for k in 0..n {
+            let z = self.z_at(k);
+            let mut cs = CutSetting::default();
+            cs.name = format!("Z {:.2}", z);
+            cs.mode = CutMode::Line;
+            cs.speed = self.speed;
+            cs.max_power = self.max_power;
+            cs.min_power = self.min_power;
+            cs.z_offset = -z;
+            let layer = push_layer(&mut doc, cs);
+            let x = x0 + k as f64 * FT_PITCH;
+            let line = Polyline { pts: vec![[0.0, -half], [0.0, half]], closed: false };
+            doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![line] }, layer, x, cy));
+            let text = MtParam::Power.fmt(z);
+            add_label_anchored(&mut doc, &text, FT_LABEL_HEIGHT, layer, [x, cy + half + FT_LABEL_GAP], 90.0, Anchor::Start);
+        }
+        doc
+    }
+}
+
 // ---------------------------------------------------------------- helpers
 
 /// An empty document with the project's device and palette layers.
@@ -447,6 +518,7 @@ fn push_layer(doc: &mut Document, mut cs: CutSetting) -> usize {
 enum Anchor {
     Middle,
     End,
+    Start,
 }
 
 fn add_label(doc: &mut Document, text: &str, height: f64, layer: usize, at: P2, rot: f64) {
@@ -470,6 +542,7 @@ fn add_label_anchored(doc: &mut Document, text: &str, height: f64, layer: usize,
     let along = match anchor {
         Anchor::Middle => b.center()[0],
         Anchor::End => b.max[0],
+        Anchor::Start => b.min[0],
     };
     let local = [along, b.center()[1]];
     let mut s = Shape::new(0, Geometry::Text { text: text.into(), size: height, font, outline, style: Default::default() }, layer, 0.0, 0.0);
@@ -483,6 +556,28 @@ fn add_label_anchored(doc: &mut Document, text: &str, height: f64, layer: usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_test_lines_step_through_z() {
+        let mut base = Document::default();
+        base.device.enable_z = true;
+        let t = FocusTest { start_z: 0.0, end_z: 2.0, steps: 4, ..Default::default() };
+        assert_eq!(t.z_at(4), 2.0);
+        let doc = t.build(&base);
+        // 5 lines, each with its label
+        let lines = doc.shapes.iter().filter(|s| matches!(s.geom, Geometry::Path { .. })).count();
+        assert_eq!(lines, 5);
+        let opts = crate::gcode::JobOptions { start_from: crate::gcode::StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: false, selection_origin: false };
+        let job = crate::gcode::plan(&doc, &[], &opts);
+        let g = crate::gcode::write_gcode(&doc, &job, &opts);
+        // the head rises 0.5 mm per line and comes back down 2 mm at the end
+        assert!(g.contains("G0 Z0.5"), "{g}");
+        assert!(g.contains("G0 Z-2"), "{g}");
+        // without a Z axis no Z move is written
+        let mut no_z = doc.clone();
+        no_z.device.enable_z = false;
+        assert!(!crate::gcode::write_gcode(&no_z, &job, &opts).contains(" Z"));
+    }
 
     #[test]
     fn interval_steps_are_even() {

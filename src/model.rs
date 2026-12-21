@@ -399,6 +399,13 @@ pub struct Device {
     pub origin: OriginCorner,
     /// M4 dynamic power (GRBL) or M3 constant power (GRBL-M3)
     pub dynamic_power: bool,
+    /// "EnableZ": the laser has a Z axis; layers' Z offsets then move it (and Prova messa a fuoco
+    /// can run). Off by default, as in the original
+    pub enable_z: bool,
+    /// "Imposta posizione fine" (EnableUserFinish, UserFinishX / UserFinishY in
+    /// Protocol_GCode_Base::CacheSettings 0x1005e9908): where the head goes at the end of a job
+    /// in absolute coordinates; None = the origin
+    pub finish_pos: Option<[f64; 2]>,
     /// Device setting "AirAssistM7" (GetAirAssistOnOffCommand 0x10062af10): air on = M7 instead of M8
     pub air_assist_m7: bool,
     /// Fire button power, percent
@@ -535,6 +542,8 @@ impl Default for Device {
             s_max: 1000.0,
             origin: OriginCorner::FrontLeft,
             dynamic_power: true,
+            enable_z: false,
+            finish_pos: None,
             air_assist_m7: false,
             fire_power: 2.0,
             laser_frame: true,

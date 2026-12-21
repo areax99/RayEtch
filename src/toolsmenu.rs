@@ -395,7 +395,7 @@ impl RayEtch {
         self.checkpoint_now();
         let sel = self.selection.clone();
         let mut n = 0;
-        for s in self.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id) && !matches!(s.geom, Geometry::Image { .. })) {
+        for s in self.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id) && slot_unsupported(s).is_none()) {
             let mut paths = s.world_paths();
             let mut changed = false;
             for k in 0..paths.len() {
@@ -751,7 +751,7 @@ fn resized_slot(p: &Polyline, width: f64, new_width: f64, tol: f64) -> Option<Ve
 fn slot_preview(app: &RayEtch, d: &SlotDialog) -> (Vec<(Vec<[P2; 2]>, Vec<P2>)>, usize) {
     let mut out = Vec::new();
     let mut count = 0;
-    for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && !matches!(s.geom, Geometry::Image { .. })) {
+    for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
         let paths = s.world_paths();
         for k in 0..paths.len() {
             if let Some(e) = slot_edit(&paths, k, d) {
@@ -763,12 +763,203 @@ fn slot_preview(app: &RayEtch, d: &SlotDialog) -> (Vec<(Vec<[P2; 2]>, Vec<P2>)>,
     (out, count)
 }
 
+/// The joints of one outline whatever their size, for telling why none matches: (the size the
+/// chosen "Regola" compares with the old thickness, the joint's edges).
+pub fn slot_candidates(paths: &[Polyline], k: usize, adjust: SlotAdjust) -> Vec<(f64, Vec<[P2; 2]>)> {
+    let p = &paths[k];
+    let n = p.pts.len();
+    let mut out = Vec::new();
+    if !p.closed || n < 4 {
+        return out;
+    }
+    let pts = &p.pts;
+    let sub = |a: P2, b: P2| [b[0] - a[0], b[1] - a[1]];
+    let len = |v: P2| v[0].hypot(v[1]);
+    let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
+    let cross = |a: P2, b: P2| a[0] * b[1] - a[1] * b[0];
+    let square = |u: P2, v: P2| dot(u, v).abs() <= 1e-3 * len(u) * len(v);
+    if n == 4 {
+        if adjust == SlotAdjust::Width {
+            let e: Vec<P2> = (0..4).map(|i| sub(pts[i], pts[(i + 1) % 4])).collect();
+            if (0..4).all(|i| square(e[i], e[(i + 1) % 4])) {
+                let w = len(e[0]).min(len(e[1]));
+                out.push((w, (0..4).map(|i| [pts[i], pts[(i + 1) % 4]]).collect()));
+            }
+        }
+        return out;
+    }
+    let area: f64 = (0..n).map(|i| cross(pts[i], pts[(i + 1) % n])).sum::<f64>() / 2.0;
+    let hole = paths.iter().enumerate().filter(|(j, o)| *j != k && o.closed && point_in_ring(pts[0], &o.pts)).count() % 2 == 1;
+    let orient = if (area > 0.0) != hole { 1.0 } else { -1.0 };
+    let e = |i: usize| sub(pts[i % n], pts[(i + 1) % n]);
+    for i in 0..n {
+        let (a, b, c) = (e(i), e(i + 1), e(i + 2));
+        let (la, lb, lc) = (len(a), len(b), len(c));
+        if la < 1e-9 || lb < 1e-9 || lc < 1e-9 || !square(a, b) || !square(b, c) || dot(a, c) > -0.999 * la * lc {
+            continue;
+        }
+        let (t1, t2) = (cross(a, b) * orient, cross(b, c) * orient);
+        let notch = t1 < 0.0 && t2 < 0.0;
+        let tab = t1 > 0.0 && t2 > 0.0;
+        let size = match adjust {
+            SlotAdjust::Width if notch => lb,
+            SlotAdjust::Depth if notch => la.min(lc),
+            SlotAdjust::TabHeight if tab => la.min(lc),
+            _ => continue,
+        };
+        let (i0, i1, i2, i3) = (i % n, (i + 1) % n, (i + 2) % n, (i + 3) % n);
+        out.push((size, vec![[pts[i0], pts[i1]], [pts[i1], pts[i2]], [pts[i2], pts[i3]]]));
+    }
+    out
+}
+
+/// Why a selected shape can't be searched for joints, as the original tells it
+/// (SlotResizerDialog::SetShapes 0x1008bdb90): grouped, not a path or rectangle, or not closed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SlotUnsupported {
+    Grouped,
+    NotPath,
+    Open,
+}
+
+pub fn slot_unsupported(s: &Shape) -> Option<SlotUnsupported> {
+    if !s.groups.is_empty() {
+        return Some(SlotUnsupported::Grouped);
+    }
+    if !matches!(s.geom, Geometry::Path { .. } | Geometry::Curves { .. } | Geometry::Rect { .. }) {
+        return Some(SlotUnsupported::NotPath);
+    }
+    if s.world_paths().iter().any(|p| !p.closed) {
+        return Some(SlotUnsupported::Open);
+    }
+    None
+}
+
+/// "La selezione contiene questi elementi non supportati:" and one line for each kind found
+/// (the original's text, shown in the window whenever there are any); empty when none.
+pub fn slot_unsupported_text(app: &RayEtch) -> String {
+    let kinds: Vec<SlotUnsupported> = app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id)).filter_map(slot_unsupported).collect();
+    if kinds.is_empty() {
+        return String::new();
+    }
+    let mut t = tr("La selezione contiene questi elementi non supportati:").to_string();
+    for (k, line) in [
+        (SlotUnsupported::Grouped, tr("- Forme raggruppate (separale prima)")),
+        (SlotUnsupported::NotPath, tr("- Forme che non sono tracciati o rettangoli (convertile in tracciato)")),
+        (SlotUnsupported::Open, tr("- Forme non chiuse")),
+    ] {
+        if kinds.contains(&k) {
+            t.push('\n');
+            t.push_str(line);
+        }
+    }
+    t
+}
+
+/// Why the numbers find nothing in the selection, said in the window (the original colours the
+/// joints it can't take; RayEtch also says it in words, the person 21 December 2026).
+pub fn slot_reason(app: &RayEtch, d: &SlotDialog) -> String {
+    if app.selection.is_empty() {
+        return tr("Seleziona le forme con le fessure.").into();
+    }
+    if app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id)).all(|s| slot_unsupported(s).is_some()) {
+        return tr("Nessuna delle forme selezionate può essere controllata: vedi i motivi qui sopra.").into();
+    }
+    let mut sizes: Vec<f64> = Vec::new();
+    for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
+        let paths = s.world_paths();
+        for k in 0..paths.len() {
+            sizes.extend(slot_candidates(&paths, k, d.adjust).into_iter().map(|c| c.0));
+        }
+    }
+    if sizes.is_empty() {
+        return match d.adjust {
+            SlotAdjust::TabHeight => tr("Nessuna linguetta trovata: servono tre lati dritti ad angolo retto che sporgono dal pezzo."),
+            _ => tr("Nessuna fessura trovata: servono tre lati dritti ad angolo retto che entrano nel pezzo (o un'asola rettangolare)."),
+        }
+        .into();
+    }
+    sizes.sort_by(|a, b| a.total_cmp(b));
+    sizes.dedup_by(|a, b| (*a - *b).abs() < 0.0005);
+    let n = |v: f64| format!("{v:.3}").replace('.', &crate::i18n::decimal_char().to_string());
+    let list: Vec<String> = sizes.iter().take(5).map(|v| n(*v)).collect();
+    let what = match d.adjust {
+        SlotAdjust::Width => tr("larghe"),
+        SlotAdjust::Depth => tr("profonde"),
+        SlotAdjust::TabHeight => tr("alte"),
+    };
+    trf("Trovate fessure {} {} mm, ma nessuna è {} ± {} mm: scegli un lato sul disegno o cambia la tolleranza.", &[&what, &list.join(" / "), &n(d.old), &n(d.tol)])
+}
+
+/// While the window is open, the straight line under the pointer is shown like the Misura tool's
+/// (thick, with its length); a click puts that length into "Spessore del vecchio materiale".
+/// True while the pointer is on one (the tools then leave the click alone).
+pub fn canvas_slot_pick(app: &mut RayEtch, resp: &egui::Response, painter: &egui::Painter, xf: &Xf, hover: Option<Pos2>, tol: f64) -> bool {
+    app.slot_hover = None;
+    let Some(h) = hover else { return false };
+    let p = xf.to_world(h);
+    // a little more reach than a click on a shape, so a thin side is easy to catch
+    let Some((id, i)) = crate::measure::hit_prim(app, p, tol * 1.5) else { return false };
+    let Some(s) = app.doc.shapes.iter().find(|s| s.id == id) else { return false };
+    let prims = crate::measure::prims(s);
+    let Some(pr) = prims.get(i) else { return false };
+    if pr.curve || pr.pts.len() < 2 {
+        return false;
+    }
+    let (a, b) = (pr.pts[0], *pr.pts.last().unwrap());
+    let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let _ = (painter, xf);
+    // drawn over the shapes by draw_slot_preview
+    app.slot_hover = Some((a, b, l, h));
+    resp.ctx.request_repaint();
+    resp.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        if let Some(d) = app.slot_dialog.as_mut() {
+            d.old = (l * 1000.0).round() / 1000.0;
+        }
+        app.status = trf("Spessore del vecchio materiale: {} mm (dal lato scelto)", &[&format!("{l:.3}").replace('.', &crate::i18n::decimal_char().to_string())]);
+    }
+    true
+}
+
 /// While the window is open, what it would change shows on the drawing (the person, 12 December
 /// 2026: the original previews it): the edges of each joint found in magenta, and the outline
 /// as it will be dashed in blue, following the numbers as they change.
 pub fn draw_slot_preview(app: &RayEtch, painter: &egui::Painter, xf: &Xf) {
     let Some(d) = app.slot_dialog.as_ref() else { return };
     let col = Color32::from_rgb(255, 60, 200);
+    // the side under the pointer, last so nothing covers it: bright green on a dark edge, its
+    // ends marked, and its length beside the pointer
+    if let Some((a, b, l, h)) = app.slot_hover {
+        let lit = Color32::from_rgb(57, 255, 20);
+        let (sa, sb) = (xf.to_screen(a), xf.to_screen(b));
+        painter.line_segment([sa, sb], Stroke::new(8.0, Color32::from_black_alpha(180)));
+        painter.line_segment([sa, sb], Stroke::new(5.0, lit));
+        for q in [sa, sb] {
+            painter.circle(q, 5.0, lit, Stroke::new(1.5, Color32::BLACK));
+        }
+        let text = format!("{} mm", format!("{l:.3}").replace('.', &crate::i18n::decimal_char().to_string()));
+        let at = h + egui::vec2(16.0, -22.0);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), Color32::BLACK);
+        let r = egui::Rect::from_min_size(at, galley.size()).expand(5.0);
+        painter.rect_filled(r, 4.0, lit);
+        painter.galley(at, galley, Color32::BLACK);
+    }
+    // the joints of the selection that don't match, in orange, so it shows which ones and why
+    let (_, found) = slot_preview(app, d);
+    if found == 0 {
+        let other = Color32::from_rgb(255, 150, 30);
+        for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
+            let paths = s.world_paths();
+            for k in 0..paths.len() {
+                for (_, edges) in slot_candidates(&paths, k, d.adjust) {
+                    for [a, b] in edges {
+                        painter.line_segment([xf.to_screen(a), xf.to_screen(b)], Stroke::new(2.5, other));
+                    }
+                }
+            }
+        }
+    }
     for (edges, new) in slot_preview(app, d).0 {
         for [a, b] in edges {
             painter.line_segment([xf.to_screen(a), xf.to_screen(b)], Stroke::new(3.0, col));
@@ -809,6 +1000,15 @@ pub fn slot_window(app: &mut RayEtch, ctx: &egui::Context) {
         // how many the numbers find, also shown on the drawing (RayEtch's own)
         let found = slot_preview(app, &d).1;
         ui.label(egui::RichText::new(trf("Fessure trovate: {}", &[&found])).color(if found == 0 { crate::theme::p().text_dim } else { crate::theme::p().text }));
+        ui.set_max_width(460.0);
+        let unsupported = slot_unsupported_text(app);
+        if !unsupported.is_empty() {
+            ui.label(egui::RichText::new(unsupported).color(egui::Color32::from_rgb(230, 80, 60)));
+        }
+        if found == 0 {
+            ui.label(egui::RichText::new(slot_reason(app, &d)).color(egui::Color32::from_rgb(255, 150, 30)));
+        }
+        ui.label(egui::RichText::new(tr("Suggerimento: fai clic su un lato nel disegno per usarne la lunghezza come spessore del vecchio materiale.")).small().color(crate::theme::p().text_dim));
         ui.add_space(8.0);
         // one line high: a right-to-left layout alone took the whole height and stretched the window
         ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

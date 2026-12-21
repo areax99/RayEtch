@@ -24,6 +24,10 @@ pub enum Ic {
     Refresh,
     /// Arrow pointing at (dx, dy), screen axes (y down), each -1, 0 or 1.
     Arrow(i8, i8),
+    /// A turn of the rotary axis: clockwise when true
+    Turn(bool),
+    /// A Z move: an arrow up or down onto a bar
+    ZMove(bool),
 }
 
 /// Draw `ic` in a square of side `size` centred on `c`.
@@ -136,6 +140,20 @@ pub fn paint(p: &Painter, c: Pos2, size: f32, ic: Ic, color: Color32) {
             let tip = c + d * 7.0 * s;
             p.line_segment([c - d * 7.0 * s, tip], st);
             p.add(egui::Shape::line(vec![tip - d * 5.0 * s + n * 5.0 * s, tip, tip - d * 5.0 * s - n * 5.0 * s], st));
+        }
+        Ic::Turn(cw) => {
+            // an open circle with its arrow head at the top, pointing the way it turns
+            let (a0, a1) = if !cw { (PI * 1.25, PI * 2.75) } else { (PI * 1.75, PI * 0.25) };
+            p.add(egui::Shape::line(arc(0.0, 1.0, 6.0, a0, a1), st));
+            let tip = q(6.0 * a0.cos(), 1.0 + 6.0 * a0.sin());
+            let back = if !cw { vec2(-4.0 * s, 0.5 * s) } else { vec2(4.0 * s, 0.5 * s) };
+            p.add(egui::Shape::line(vec![tip + back, tip, tip + vec2(0.0, 4.0 * s)], st));
+        }
+        Ic::ZMove(up) => {
+            let k = if up { -1.0 } else { 1.0 };
+            line(&[[0.0, -5.0 * k], [0.0, 5.0 * k]]);
+            line(&[[-4.0, 1.0 * k], [0.0, 5.0 * k], [4.0, 1.0 * k]]);
+            line(&[[-6.0, 7.5 * k], [6.0, 7.5 * k]]);
         }
     }
 }

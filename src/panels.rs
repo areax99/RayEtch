@@ -2239,7 +2239,10 @@ pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
     let w = resp.response.rect.width();
     if (w - app.right_width).abs() > 0.5 && !ui.ctx().input(|i| i.pointer.any_down()) {
         app.right_width = w;
-        crate::i18n::save_json("panel_width.json", &w);
+        // a --screenshot check never changes the person's own layout
+        if app.screenshot.is_none() {
+            crate::i18n::save_json("panel_width.json", &w);
+        }
     }
 }
 
@@ -2625,72 +2628,7 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
 }
 
 fn move_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.label(tr("Distanza"));
-        ui.add(crate::i18n::dv(&mut app.jog_dist).speed(0.5).range(0.01..=500.0).suffix(" mm"));
-        ui.label(tr("Velocità"));
-        ui.add(crate::i18n::dv(&mut app.jog_speed).speed(10.0).range(1.0..=60000.0).suffix(" mm/min"));
-    });
-    ui.add_space(6.0);
-    let d = app.jog_dist;
-    egui::Grid::new("jog").spacing(vec2(4.0, 4.0)).show(ui, |ui| {
-        let cell = |ui: &mut egui::Ui, ic: crate::icons::Ic| crate::icons::button(ui, ic, vec2(48.0, 40.0), 18.0, "");
-        if cell(ui, crate::icons::Ic::Arrow(-1, -1)) {
-            app.jog(-d, d);
-        }
-        if cell(ui, crate::icons::Ic::Arrow(0, -1)) {
-            app.jog(0.0, d);
-        }
-        if cell(ui, crate::icons::Ic::Arrow(1, -1)) {
-            app.jog(d, d);
-        }
-        ui.end_row();
-        if cell(ui, crate::icons::Ic::Arrow(-1, 0)) {
-            app.jog(-d, 0.0);
-        }
-        if cell(ui, crate::icons::Ic::Home) {
-            app.send_lines(vec![crate::gcode::HOME_CMD.into()]);
-        }
-        if cell(ui, crate::icons::Ic::Arrow(1, 0)) {
-            app.jog(d, 0.0);
-        }
-        ui.end_row();
-        if cell(ui, crate::icons::Ic::Arrow(-1, 1)) {
-            app.jog(-d, -d);
-        }
-        if cell(ui, crate::icons::Ic::Arrow(0, 1)) {
-            app.jog(0.0, -d);
-        }
-        if cell(ui, crate::icons::Ic::Arrow(1, 1)) {
-            app.jog(d, -d);
-        }
-        ui.end_row();
-    });
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui.button(tr("Leggi posizione")).clicked() {
-            app.laser.send(crate::laser::Cmd::Realtime(b'?'));
-        }
-        if ui.button(tr("Imposta origine")).clicked() {
-            app.send_lines(crate::gcode::zero_axes_lines());
-        }
-        if ui.button(tr("Vai all'origine")).clicked() {
-            app.send_lines(vec![crate::gcode::jog_line(true, 0.0, 0.0, app.jog_speed)]);
-        }
-    });
-    // the fire button (was in Strumenti laser before the menu followed the original's, picture 32)
-    ui.horizontal(|ui| {
-        let ctx = ui.ctx().clone();
-        if ui.button(tr("Fuoco acceso")).clicked() {
-            crate::sysmenu::run(app, &ctx, "fire_on");
-        }
-        if ui.button(tr("Fuoco spento")).clicked() {
-            crate::sysmenu::run(app, &ctx, "fire_off");
-        }
-    });
-    if let Some(p) = app.head_pos {
-        ui.label(trf("Posizione testa: X {}  Y {}",&[&format!("{:.2}", p[0]), &format!("{:.2}", p[1])]));
-    }
+    crate::movepanel::move_tab(app, ui);
 }
 
 fn console_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
@@ -3849,6 +3787,7 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
 }
 
 pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
+    crate::movepanel::positions_window(app, ctx);
     offset_window(app, ctx);
     crate::editops::windows(app, ctx);
     crate::filemenu::notes_window(app, ctx);

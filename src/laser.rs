@@ -30,7 +30,8 @@ pub enum Ev {
     JobFailed(String),
     /// `pos`: the machine position (MPos); `work`: the work position (WPos). GRBL reports one of
     /// them; the other comes from the last work offset (WCO) it sent.
-    Status { state: String, pos: Option<[f64; 2]>, work: Option<[f64; 2]> },
+    /// `z`: the work Z height, when the controller reports three axes.
+    Status { state: String, pos: Option<[f64; 2]>, work: Option<[f64; 2]>, z: Option<f64> },
     /// A port that could not be opened for a reason the person can fix (permission, busy)
     PortProblem(String),
     /// Linux: the system refused the port for lack of permission (the app offers to fix it)
@@ -280,7 +281,8 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     // GRBL is locked (alarm): the next job unlocks it first
     let mut alarm = false;
     // the last status passed on to the window, so an unchanged one isn't sent again
-    let mut last_report: Option<(String, Option<[f64; 2]>, Option<[f64; 2]>)> = None;
+    let mut last_report: Option<(String, Option<[f64; 2]>, Option<[f64; 2]>, Option<f64>)> = None;
+    let mut wco_z = 0.0f64;
     // after a stop's reset, nothing is sent until GRBL greets or this time passes
     let mut resetting_until: Option<Instant> = None;
     let emit = |ev: Ev, tx: &Sender<Ev>| {
@@ -445,6 +447,8 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         let mut parts = inner.split('|');
                         let state = parts.next().unwrap_or("").to_string();
                         let (mut mpos, mut wpos) = (None, None);
+                        let (mut mz, mut wz) = (None, None);
+                        let third = |v: &str| -> Option<f64> { v.split(',').nth(2).and_then(|x| x.trim().parse().ok()) };
                         let xy = |v: &str| -> Option<[f64; 2]> {
                             let n: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
                             (n.len() >= 2).then(|| [n[0], n[1]])
@@ -452,8 +456,10 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         for part in parts {
                             if let Some(v) = part.strip_prefix("MPos:") {
                                 mpos = xy(v);
+                                mz = third(v);
                             } else if let Some(v) = part.strip_prefix("WPos:") {
                                 wpos = xy(v);
+                                wz = third(v);
                             } else if let Some(v) = part.strip_prefix("Bf:") {
                                 // "Bf:planner,rx": the free receive bytes; with nothing in flight
                                 // that is the whole buffer (bigger on grblHAL and ESP32 boards)
@@ -466,10 +472,14 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                                 if let Some(o) = xy(v) {
                                     wco = o;
                                 }
+                                if let Some(z) = third(v) {
+                                    wco_z = z;
+                                }
                             }
                         }
                         let pos = mpos.or(wpos.map(|w| [w[0] + wco[0], w[1] + wco[1]]));
                         let work = wpos.or(mpos.map(|m| [m[0] - wco[0], m[1] - wco[1]]));
+                        let z = wz.or(mz.map(|m| m - wco_z));
                         // the machine says whether it is locked
                         if state.starts_with("Alarm") {
                             alarm = true;
@@ -484,10 +494,10 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             draining = None;
                             emit(Ev::JobDone(job_errors), &tx);
                         }
-                        let now = (state.clone(), pos, work);
+                        let now = (state.clone(), pos, work, z);
                         if last_report.as_ref() != Some(&now) {
                             last_report = Some(now);
-                            emit(Ev::Status { state, pos, work }, &tx);
+                            emit(Ev::Status { state, pos, work, z }, &tx);
                         }
                         continue;
                     }

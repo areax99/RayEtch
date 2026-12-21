@@ -703,6 +703,13 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         crate::ctxmenu::canvas_menu(app, &resp);
     }
     let sel_box = app.doc.bbox_of(&app.selection);
+    // Ridimensiona le fessure open: the straight line under the pointer is shown with its length,
+    // and a click takes it as the old material's thickness (the tools wait meanwhile)
+    if app.slot_dialog.is_none() {
+        app.slot_hover = None;
+    }
+    let slot_pick = app.slot_dialog.is_some() && crate::toolsmenu::canvas_slot_pick(app, &resp, &painter, &xf, hover, tol);
+    if !slot_pick {
     match app.tool {
         Tool::Select => {
             if resp.drag_started_by(egui::PointerButton::Primary) {
@@ -1147,6 +1154,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
                 }
             }
         }
+    }
     }
 
     // ---------- drawing ----------

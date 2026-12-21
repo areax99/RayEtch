@@ -23,8 +23,8 @@ pub const FLASH_SECONDS: f64 = 1.5;
 pub enum EditDialog {
     /// "Chiudi i percorsi selezionati con tolleranza" (CloseShapesWidget / ShapeCloser::Compute)
     CloseTolerance { tol: f64 },
-    /// "Ottimizza le forme selezionate" (OptimizeShapesDialog / ShapeOptimizer::Compute(f, f))
-    Optimize { simplify: f64, join: f64, remove_dups: bool },
+    /// "Ottimizza le forme selezionate" (OptimizeShapesDialog; the person's picture 70): optimize.rs
+    Optimize(Box<crate::optimize::OptimizeDlg>),
     /// "Elimina duplicati": the duplicates found, waiting for a yes
     ConfirmDuplicates { ids: Vec<u64> },
     /// "Seleziona cerchi" (CircleSelector; reference picture 61): circles of one diameter
@@ -378,27 +378,22 @@ impl RayEtch {
         self.join_selected(tol.max(0.0), true, tr("Chiusura"));
     }
 
-    /// "Ottimizza le forme selezionate": join within `join`, drop points within `simplify`
-    /// of the line, and (optionally) shapes that repeat another.
-    pub fn optimize_selected(&mut self, simplify_tol: f64, join: f64, remove_dups: bool) {
-        if remove_dups {
-            let dups = self.find_duplicates(true);
-            self.doc.shapes.retain(|s| !dups.contains(&s.id));
-            self.selection.retain(|id| !dups.contains(id));
+    /// Modifica › Ottimizza le forme selezionate: the window on the selected shapes.
+    pub fn open_optimize(&mut self) {
+        let shapes = self.selected_shapes();
+        if shapes.is_empty() {
+            return;
         }
-        self.join_selected(join, true, tr("Ottimizzazione"));
-        let sel = self.selection.clone();
-        let mut pts = (0usize, 0usize);
-        for s in self.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
-            if let Geometry::Path { subpaths } = &mut s.geom {
-                for p in subpaths.iter_mut() {
-                    pts.0 += p.pts.len();
-                    *p = simplify(p, simplify_tol);
-                    pts.1 += p.pts.len();
-                }
+        self.edit_dialog = Some(EditDialog::Optimize(Box::new(crate::optimize::OptimizeDlg::new(shapes))));
+    }
+
+    /// Put shapes (same ids) back into the drawing in place of the ones there now.
+    pub fn put_shapes(&mut self, shapes: &[Shape]) {
+        for s in shapes {
+            if let Some(d) = self.doc.shapes.iter_mut().find(|d| d.id == s.id) {
+                *d = s.clone();
             }
         }
-        self.status = trf("Forme ottimizzate: nodi da {} a {}", &[&pts.0, &pts.1]);
     }
 
     /// FindDuplicateShapes: shapes on the same layer with the same outlines (within 0.01 mm,
@@ -861,7 +856,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     let mut open = true;
     let title = match &d {
         EditDialog::CloseTolerance { .. } => tr("Chiudi i percorsi selezionati con tolleranza"),
-        EditDialog::Optimize { .. } => tr("Ottimizza le forme selezionate"),
+        EditDialog::Optimize(_) => tr("Ottimizza forme"),
         EditDialog::ConfirmDuplicates { .. } => tr("Duplicati trovati"),
         EditDialog::Circles { .. } => tr("Seleziona cerchi"),
         EditDialog::Trace(_) => tr("Traccia immagine"),
@@ -872,7 +867,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     // small ones (Seleziona cerchi) as tall, half empty
     let key = match &d {
         EditDialog::CloseTolerance { .. } => "editops_close",
-        EditDialog::Optimize { .. } => "editops_optimize",
+        EditDialog::Optimize(_) => "editops_optimize",
         EditDialog::ConfirmDuplicates { .. } => "editops_dups",
         EditDialog::Circles { .. } => "editops_circles",
         EditDialog::Trace(_) | EditDialog::Adjust(_) => "editops",
@@ -887,16 +882,32 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
                     ui.add(crate::i18n::dv(tol).speed(0.01).range(0.0..=10.0).max_decimals(3).suffix(" mm"));
                 });
             }
-            EditDialog::Optimize { simplify, join, remove_dups } => {
-                egui::Grid::new("opt").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                    ui.label(tr("Unisci estremità entro"));
-                    ui.add(crate::i18n::dv(join).speed(0.01).range(0.0..=10.0).max_decimals(3).suffix(" mm"));
-                    ui.end_row();
-                    ui.label(tr("Riduci nodi (tolleranza)"));
-                    ui.add(crate::i18n::dv(simplify).speed(0.005).range(0.0..=5.0).max_decimals(3).suffix(" mm"));
-                    ui.end_row();
+            EditDialog::Optimize(o) => {
+                // laid out like the original's (picture 70): each switch with its value on the
+                // right, its slider below; then the counts before and after
+                let mm = |v: f64| format!("{} mm", format!("{v:.3}").replace('.', &crate::i18n::decimal_char().to_string()));
+                let row = |ui: &mut egui::Ui, on: &mut bool, v: &mut u32, label: &str, value: String| {
+                    ui.horizontal(|ui| {
+                        crate::panels::switch(ui, on, label);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(110.0);
+                            ui.add_enabled(*on, egui::Label::new(value));
+                        });
+                    });
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    ui.add_enabled(*on, egui::Slider::new(v, 0..=crate::optimize::SLIDER_MAX).show_value(false));
+                    ui.add_space(4.0);
+                };
+                ui.set_min_width(540.0);
+                let (s, l, a) = (o.smooth as f64 * crate::optimize::SMOOTH_STEP_MM, o.line as f64 * crate::optimize::FIT_STEP_MM, o.arc as f64 * crate::optimize::FIT_STEP_MM);
+                row(ui, &mut o.smooth_on, &mut o.smooth, tr("Forme di origine lisce"), mm(s));
+                row(ui, &mut o.line_on, &mut o.line, tr("Adatta forme alle linee"), mm(l));
+                row(ui, &mut o.arc_on, &mut o.arc, tr("Adatta le forme agli archi"), mm(a));
+                ui.vertical_centered(|ui| {
+                    ui.label(trf("{} punti  -=>  {} punti", &[&o.before.0, &o.after.0]));
+                    ui.add_space(4.0);
+                    ui.label(trf("{} linee / {} curve -=> {} linee / {} curve", &[&o.before.1, &o.before.2, &o.after.1, &o.after.2]));
                 });
-                crate::panels::switch(ui, remove_dups, tr("Elimina forme duplicate"));
             }
             EditDialog::ConfirmDuplicates { ids } => {
                 ui.label(trf("Trovate {} forme duplicate: vuoi eliminarle?", &[&ids.len()]));
@@ -940,9 +951,14 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
         Some(true) => {
             match &d {
                 EditDialog::CloseTolerance { tol } => app.close_with_tolerance(*tol),
-                EditDialog::Optimize { simplify, join, remove_dups } => {
+                EditDialog::Optimize(o) => {
+                    // the drawing goes back as it was for the undo step, then gets the result
+                    let result = o.compute();
+                    app.put_shapes(&o.originals);
                     app.checkpoint_now();
-                    app.optimize_selected(*simplify, *join, *remove_dups);
+                    app.put_shapes(&result);
+                    app.dirty = true;
+                    app.status = trf("Forme ottimizzate: punti da {} a {}", &[&o.before.0, &o.after.0]);
                 }
                 EditDialog::ConfirmDuplicates { ids } => {
                     app.checkpoint_now();
@@ -959,9 +975,23 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
             keep = false;
         }
         Some(false) => {
+            // Annulla puts the shapes back as they were before the live preview
+            if let EditDialog::Optimize(o) = &d {
+                app.put_shapes(&o.originals);
+            }
             keep = false;
         }
-        None => {}
+        None => {
+            // every change shows at once on the drawing (OptimizeShapesDialog::Compute)
+            if let EditDialog::Optimize(o) = &mut d {
+                if o.applied != Some(o.key()) {
+                    let result = o.compute();
+                    o.after = crate::optimize::count(&result);
+                    app.put_shapes(&result);
+                    o.applied = Some(o.key());
+                }
+            }
+        }
     }
     if keep {
         app.edit_dialog = Some(d);

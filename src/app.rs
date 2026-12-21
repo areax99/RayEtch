@@ -228,6 +228,9 @@ pub struct RayEtch {
     pub warp: Option<crate::toolsmenu::Warp>,
     pub tangent: crate::toolsmenu::Tangent,
     pub slot_dialog: Option<crate::toolsmenu::SlotDialog>,
+    /// Ridimensiona le fessure: the side under the pointer (its ends, length, pointer position),
+    /// drawn over the shapes
+    pub slot_hover: Option<(crate::model::P2, crate::model::P2, f64, eframe::egui::Pos2)>,
     /// the Ridimensiona le fessure numbers last used, for the next time it opens
     pub slot_last: crate::toolsmenu::SlotDialog,
     /// Organizza: the two-point tool's points, an arrange window (arrays, nesting).
@@ -245,6 +248,10 @@ pub struct RayEtch {
     pub rotary_dialog: Option<crate::lasertools::Rotary>,
     pub taper_dialog: Option<crate::lasertools::TaperDialog>,
     pub cameras: Option<crate::lasertools::Cameras>,
+    /// Strumenti laser › Prova messa a fuoco, Trova centro, Impostazioni macchina
+    pub focus_test: Option<crate::lasertest::FocusTest>,
+    pub center_finder: Option<crate::machine_tools::CenterFinder>,
+    pub machine_settings: Option<crate::machine_tools::MachineSettings>,
     /// Strumenti Web › Gestisci strumenti utente: the list being edited
     pub web_tools_edit: Option<(Vec<crate::webtools::UserTool>, Option<usize>)>,
     /// a web tool waiting for its third-party notice to be accepted
@@ -281,6 +288,14 @@ pub struct RayEtch {
     pub console_input: String,
     pub jog_dist: f64,
     pub jog_speed: f64,
+    /// Sposta panel (the person's picture 71): Z jog, the typed target, saved positions
+    pub head_z: Option<f64>,
+    pub jog_z_dist: f64,
+    pub jog_z_speed: f64,
+    pub goto_pos: [f64; 2],
+    pub saved_positions: Vec<crate::movepanel::SavedPos>,
+    pub saved_pos_sel: Option<usize>,
+    pub positions_window: Option<crate::movepanel::PositionsWin>,
     pub preview: Option<Preview>,
     pub show_device: bool,
     pub show_about: bool,
@@ -514,6 +529,45 @@ impl RayEtch {
             if v.contains("portaccess") {
                 app.port_denied = Some("/dev/ttyUSB0".into());
             }
+            // RAYETCH_OPEN=focustest / centerfinder / centerdone / machinecfg (for testing):
+            // the Strumenti laser windows, the last two with sample answers from a laser
+            if v.contains("focustest") {
+                app.open_focus_test();
+            }
+            if v.contains("centerfinder") {
+                app.open_center_finder();
+            }
+            if v.contains("centerdone") {
+                let pts = vec![[120.0, 180.0], [80.0, 120.0], [160.0, 110.0]];
+                let center = crate::machine_tools::circle_center(pts[0], pts[1], pts[2]);
+                app.center_finder = Some(crate::machine_tools::CenterFinder { pts, center, add_circle: true, error: false });
+            }
+            // RAYETCH_OPEN=movetab: the Sposta panel; optimizewin: Ottimizza forme on a traced-like
+            // circle of 360 points, arcs at 0.04 mm
+            if v.contains("movetab") {
+                app.right_tab = RightTab::Move;
+            }
+            if v.contains("optimizewin") {
+                let pts: Vec<P2> = (0..360).map(|k| {
+                    let a = (k as f64).to_radians();
+                    [40.0 * a.cos() + 0.05 * (a * 37.0).sin(), 40.0 * a.sin()]
+                }).collect();
+                let id = app.doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![Polyline { pts, closed: true }] }, 0, 150.0, 250.0));
+                app.selection = vec![id];
+                app.open_optimize();
+                if let Some(crate::editops::EditDialog::Optimize(o)) = app.edit_dialog.as_mut() {
+                    o.arc = 20;
+                }
+            }
+            if v.contains("machinecfg") {
+                let mut m = crate::machine_tools::MachineSettings::default();
+                for (n, val) in [(0, "10"), (1, "25"), (10, "1"), (11, "0.010"), (12, "0.002"), (13, "0"), (20, "0"), (21, "0"), (22, "1"), (30, "1000"), (31, "0"), (32, "1"), (100, "80.000"), (101, "80.000"), (110, "6000.000"), (111, "6000.000"), (120, "1000.000"), (121, "1000.000"), (130, "400.000"), (131, "400.000")] {
+                    m.values.insert(n, val.into());
+                }
+                m.edits.insert(110, "8000.000".into());
+                m.note = "20 impostazioni lette dal laser".into();
+                app.machine_settings = Some(m);
+            }
             if v.contains("legend") {
                 app.doc.add_shape(Shape::new(0, Geometry::Rect { w: 70.0, h: 140.0, radius: 0.0 }, 0, 120.0, 200.0));
                 app.doc.layers[2].mode = CutMode::Fill;
@@ -563,6 +617,16 @@ impl RayEtch {
                     d.adjust = crate::toolsmenu::SlotAdjust::TabHeight;
                 } else if v.contains("depth") {
                     d.adjust = crate::toolsmenu::SlotAdjust::Depth;
+                }
+                // slots,miss: an old thickness that matches nothing (the reason shows)
+                if v.contains("miss") {
+                    d.old = 5.0;
+                }
+                // slots,unsup: only an ellipse and an open line selected (the reasons show)
+                if v.contains("unsup") {
+                    let e = app.doc.add_shape(Shape::new(0, Geometry::Ellipse { rx: 15.0, ry: 10.0 }, 0, 300.0, 250.0));
+                    let l = app.doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![crate::model::Polyline { pts: vec![[280.0, 300.0], [330.0, 310.0]], closed: false }] }, 0, 0.0, 0.0));
+                    app.selection = vec![e, l];
                 }
                 app.slot_dialog = Some(d);
             }
@@ -696,6 +760,7 @@ impl RayEtch {
             warp: None,
             tangent: Default::default(),
             slot_dialog: None,
+            slot_hover: None,
             slot_last: Default::default(),
             two_point: Default::default(),
             arrange_dialog: None,
@@ -707,6 +772,9 @@ impl RayEtch {
             rotary_dialog: None,
             taper_dialog: None,
             cameras: None,
+            focus_test: None,
+            center_finder: None,
+            machine_settings: None,
             web_tools_edit: None,
             web_notice: None,
             repaint_ctx: None,
@@ -733,6 +801,13 @@ impl RayEtch {
             console_input: String::new(),
             jog_dist: 10.0,
             jog_speed: 3000.0,
+            head_z: None,
+            jog_z_dist: 10.0,
+            jog_z_speed: 600.0,
+            goto_pos: [0.0, 0.0],
+            saved_positions: crate::movepanel::load_positions(),
+            saved_pos_sel: None,
+            positions_window: None,
             preview: None,
             show_device: false,
             show_about: false,
@@ -1641,6 +1716,10 @@ impl RayEtch {
                     self.machine_state = tr("Laser non accessibile").into();
                 }
                 Ev::Received(l) => {
+                    // "$n=value" answers to $$ fill Impostazioni macchina while it is open
+                    if l.starts_with('$') {
+                        self.machine_setting_received(&l);
+                    }
                     let low = l.to_ascii_lowercase();
                     if !self.autocon.verified && (low.contains("grbl") || low.starts_with('<') || low == "ok") {
                         self.mark_laser_found();
@@ -1662,7 +1741,10 @@ impl RayEtch {
                     self.status = m.clone();
                     self.push_console(m);
                 }
-                Ev::Status { state, pos, work } => {
+                Ev::Status { state, pos, work, z } => {
+                    if z.is_some() {
+                        self.head_z = z;
+                    }
                     if !self.autocon.verified {
                         self.mark_laser_found();
                     }
@@ -2462,6 +2544,8 @@ pub fn scripted_input() -> Vec<(u32, egui::Event)> {
                 out.push((f + 2, btn(*x, *y, true)));
                 out.push((f + 4, btn(*x, *y, false)));
             }
+            // the pointer moved there and left (a hover)
+            ("move", [x, y]) => out.push((f, mv(*x, *y))),
             ("rclick", [x, y]) => {
                 let rb = |pressed: bool| egui::Event::PointerButton { pos: egui::pos2(*x, *y), button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
                 out.push((f, mv(*x, *y)));
@@ -2794,7 +2878,7 @@ impl RayEtch {
             self.convert_to_bitmap();
         }
         if sc(alt_shift, Key::O) && !self.selection.is_empty() {
-            self.edit_dialog = Some(crate::editops::EditDialog::Optimize { simplify: 0.025, join: 0.05, remove_dups: true });
+            self.open_optimize();
         }
         if sc(alt, Key::J) {
             self.auto_join();

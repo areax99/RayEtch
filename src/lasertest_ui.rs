@@ -35,10 +35,110 @@ fn big(ui: &mut egui::Ui, text: &str, w: f32, h: f32) -> bool {
     ui.add_sized(vec2(w, h), egui::Button::new(text)).clicked()
 }
 
-/// Both test windows. Their buttons work on the test's own document, never on the project.
+/// The test windows. Their buttons work on the test's own document, never on the project.
 pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     interval_window(app, ctx);
     material_window(app, ctx);
+    focus_window(app, ctx);
+}
+
+/// Settings file for the focus test (the original keeps FocusTest_* preferences).
+const FOCUS_FILE: &str = "focus_test.json";
+
+impl RayEtch {
+    /// Strumenti laser › Prova messa a fuoco (FocusTest, showEvent 0x100d1ce24).
+    pub fn open_focus_test(&mut self) {
+        self.focus_test = Some(crate::i18n::load_json(FOCUS_FILE).unwrap_or_default());
+    }
+}
+
+/// Prova messa a fuoco: lines engraved at heights from Z iniziale to Z finale, each labelled.
+/// It needs a Z axis: without one the original warns "For the focus test to work, Z axis must
+/// be enabled in Edit > Device Settings" and closes; here the warning stays in the window and
+/// only the laser buttons are off, so the pattern can still be previewed.
+fn focus_window(app: &mut RayEtch, ctx: &egui::Context) {
+    let Some(mut t) = app.focus_test.clone() else { return };
+    let z_on = app.doc.device.enable_z;
+    let mut open = true;
+    let mut act: Option<Act> = None;
+    let mut close: Option<bool> = None;
+    theme::centered(ctx, "focus_test", egui::Window::new(tr("Prova messa a fuoco")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if !z_on {
+            ui.label(egui::RichText::new(tr("L'asse Z non è abilitato")).strong().color(Color32::from_rgb(230, 70, 60)));
+            ui.label(tr("Per la prova di messa a fuoco l'asse Z deve essere abilitato in Impostazioni periferica."));
+            ui.add_space(6.0);
+        }
+        egui::Grid::new("ft_grid").num_columns(6).spacing(vec2(8.0, 8.0)).show(ui, |ui| {
+            ui.label(tr("Z iniziale:"));
+            ui.add_sized(vec2(90.0, 22.0), dv(&mut t.start_z).speed(0.1).range(-50.0..=50.0).min_decimals(2).max_decimals(2));
+            ui.label("mm");
+            ui.label(tr("Z finale:"));
+            ui.add_sized(vec2(90.0, 22.0), dv(&mut t.end_z).speed(0.1).range(-50.0..=50.0).min_decimals(2).max_decimals(2));
+            ui.label("mm");
+            ui.end_row();
+            ui.label(tr("Velocità:"));
+            crate::panels::speed_field(ui, &mut t.speed, 0, Some(90.0));
+            ui.label(if crate::panels::speed_value(60.0) == 1.0 { "mm/s" } else { "mm/min" });
+            ui.label(tr("Passi:"));
+            ui.add_sized(vec2(90.0, 22.0), dv(&mut t.steps).range(1..=50));
+            ui.label("");
+            ui.end_row();
+            ui.label(tr("Potenza min:"));
+            ui.add_sized(vec2(90.0, 22.0), dv(&mut t.min_power).speed(0.5).range(0.0..=100.0).min_decimals(1).max_decimals(1));
+            ui.label("%");
+            ui.label(tr("Potenza max:"));
+            ui.add_sized(vec2(90.0, 22.0), dv(&mut t.max_power).speed(0.5).range(0.0..=100.0).min_decimals(1).max_decimals(1));
+            ui.label("%");
+            ui.end_row();
+        });
+        ui.add_space(4.0);
+        let n = |v: f64| MtParam::Power.fmt(v);
+        ui.label(egui::RichText::new(trf("{} linee, da {} a {} mm, ogni {} mm", &[&(t.steps.max(1) + 1), &n(t.start_z), &n(t.end_z), &MtParam::Interval.fmt((t.end_z - t.start_z) / t.steps.max(1) as f64)])).small().color(theme::p().text_dim));
+        ui.add_space(6.0);
+        let w = (ui.available_width() - 24.0) / 4.0;
+        ui.horizontal(|ui| {
+            if big(ui, tr("Anteprima"), w, 30.0) {
+                act = Some(Act::Preview);
+            }
+            ui.add_enabled_ui(z_on, |ui| {
+                if big(ui, tr("Inquadra"), w, 30.0) {
+                    act = Some(Act::Frame);
+                }
+                if big_icon(ui, crate::icons::Ic::Play, tr("Avvio"), w, 30.0) {
+                    act = Some(Act::Start);
+                }
+            });
+            if big(ui, tr("Salva G-code"), w, 30.0) {
+                act = Some(Act::Save);
+            }
+        });
+        ui.add_space(8.0);
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_sized(vec2(90.0, 26.0), egui::Button::new(egui::RichText::new("OK").strong())).clicked() {
+                close = Some(true);
+            }
+            if ui.add_sized(vec2(90.0, 26.0), egui::Button::new(crate::i18n::cancel())).clicked() {
+                close = Some(false);
+            }
+        });
+    });
+    if !open {
+        close = Some(false);
+    }
+    if let Some(a) = act {
+        let doc = t.build(&app.doc);
+        run(app, doc, a, "focus-test.gc");
+    }
+    match close {
+        // OK keeps the values for next time (on_FocusTest_accepted 0x100d1d91c)
+        Some(true) => {
+            crate::i18n::save_json(FOCUS_FILE, &t);
+            app.focus_test = None;
+        }
+        Some(false) => app.focus_test = None,
+        None => app.focus_test = Some(t),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
