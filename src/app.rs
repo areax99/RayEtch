@@ -544,6 +544,17 @@ impl RayEtch {
             }
             // RAYETCH_OPEN=movetab: the Sposta panel; optimizewin: Ottimizza forme on a traced-like
             // circle of 360 points, arcs at 0.04 mm
+            // RAYETCH_OPEN=maskflat: a picture masked by a circle, then "Ritaglia immagine con la
+            // maschera", left selected
+            if v.contains("maskflat") {
+                let px = 400u32;
+                let gray: Vec<u8> = (0..px * px).map(|i| (((i % px) / 20 + (i / px) / 20) % 2 * 120 + 40) as u8).collect();
+                let img = app.doc.add_shape(Shape::new(0, Geometry::Image { w: 120.0, h: 120.0, px_w: px, px_h: px, gray }, 0, 150.0, 200.0));
+                let c = app.doc.add_shape(Shape::new(0, Geometry::Ellipse { rx: 40.0, ry: 40.0 }, 1, 150.0, 200.0));
+                app.selection = vec![img, c];
+                app.apply_mask();
+                app.flatten_mask();
+            }
             if v.contains("movetab") {
                 app.right_tab = RightTab::Move;
             }

@@ -682,15 +682,23 @@ impl RayEtch {
         }
         self.checkpoint_now();
         let (nw, nh) = (c1 - c0, r1 - r0);
+        // the mask goes into the pixels themselves (the original's UndoFlattenImageCrop): each
+        // pixel whose centre is inside it keeps its grey, the rest becomes clear. Keeping the mask
+        // as an outline instead left a faint line round the picture: its outline and the hidden
+        // corners showed while it was selected (the person, 22 December 2026)
+        let (cw, chh) = (w / pw, h / ph);
         let mut px = Vec::with_capacity(nw * nh);
-        let mut na: Option<Vec<u8>> = pic.image_alpha().map(|_| Vec::with_capacity(nw * nh));
+        let mut na: Vec<u8> = Vec::with_capacity(nw * nh);
+        let old_alpha = pic.image_alpha();
         for r in r0..r1 {
-            px.extend_from_slice(&gray[r * *px_w as usize + c0..r * *px_w as usize + c1]);
-            if let (Some(out), Some(a)) = (na.as_mut(), pic.image_alpha()) {
-                out.extend_from_slice(&a[r * *px_w as usize + c0..r * *px_w as usize + c1]);
+            for c in c0..c1 {
+                let i = r * *px_w as usize + c;
+                let centre = [-w / 2.0 + (c as f64 + 0.5) * cw, h / 2.0 - (r as f64 + 0.5) * chh];
+                let inside = crate::model::point_in_rings(centre, &local);
+                px.push(if inside { gray[i] } else { 255 });
+                na.push(if inside { old_alpha.map_or(255, |a| a[i]) } else { 0 });
             }
         }
-        let (cw, chh) = (w / pw, h / ph);
         let centre = [-w / 2.0 + (c0 + c1) as f64 / 2.0 * cw, h / 2.0 - (r0 + r1) as f64 / 2.0 * chh];
         let layer = self.doc.shapes.iter().find(|s| s.mask_of == Some(id)).map(|s| s.layer).or(pic.mask.as_ref().map(|m| m.layer)).unwrap_or(pic.layer);
         // the mask shapes are used up
@@ -699,12 +707,12 @@ impl RayEtch {
         let at = pic.to_world([0.0, 0.0]);
         if let Some(s) = self.doc.find_mut(id) {
             s.geom = Geometry::Image { w: nw as f64 * cw, h: nh as f64 * chh, px_w: nw as u32, px_h: nh as u32, gray: px };
-            s.alpha = na.take();
+            s.alpha = Some(na);
             s.tx += world_centre[0] - at[0];
             s.ty += world_centre[1] - at[1];
-            let mask_rings = local.into_iter().map(|r| Polyline { pts: r.pts.into_iter().map(|p| [p[0] - centre[0], p[1] - centre[1]]).collect(), closed: r.closed }).collect();
-            s.mask = Some(crate::model::ImageMask { rings: mask_rings, layer });
+            s.mask = None;
         }
+        let _ = layer;
         self.selection = vec![id];
         self.image_changed(id);
         self.status = tr("Immagine ritagliata con la maschera").into();
