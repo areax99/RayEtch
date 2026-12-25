@@ -1037,11 +1037,9 @@ fn overlaps_work_area(doc: &Document, s: &Shape) -> bool {
     !b.is_valid() || (b.max[0] >= 0.0 && b.max[1] >= 0.0 && b.min[0] <= doc.device.width && b.min[1] <= doc.device.height)
 }
 
-/// Build the job in world coordinates (mm).
-pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
-    let mut job = Job::default();
-    let shapes: Vec<&Shape> = doc
-        .shapes
+/// The shapes a job sends to the laser.
+fn job_shapes<'a>(doc: &'a Document, selection: &[u64], opts: &JobOptions) -> Vec<&'a Shape> {
+    doc.shapes
         .iter()
         .filter(|s| !opts.selected_only || selection.contains(&s.id))
         .filter(|s| !is_tool_layer(s.layer))
@@ -1050,7 +1048,53 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
         .filter(|s| !doc.is_live_mask(s))
         // "Ignora le forme fuori limite se possibile": a shape wholly outside the work area is left out
         .filter(|s| !crate::prefs::with(|p| p.ignore_out_of_bounds) || overlaps_work_area(doc, s))
-        .collect();
+        .collect()
+}
+
+/// The box the Job Origin sits on: the smallest rectangle round everything the job sends
+/// ("Usa origine selezione": round the selected shapes), as the LightBurn guide describes.
+fn origin_box(doc: &Document, selection: &[u64], opts: &JobOptions, bounds: BBox) -> BBox {
+    if opts.selection_origin && !selection.is_empty() {
+        let mut sb = BBox::empty();
+        for s in doc.shapes.iter().filter(|s| selection.contains(&s.id)) {
+            sb.union(&s.bbox());
+        }
+        if sb.is_valid() {
+            return sb;
+        }
+    }
+    bounds
+}
+
+/// The machine's origin on the design: the corner the device's origin is in.
+pub fn machine_origin_design(doc: &Document) -> P2 {
+    use crate::model::OriginCorner::*;
+    let d = &doc.device;
+    match d.origin {
+        FrontRight => [d.width, 0.0],
+        RearLeft => [0.0, d.height],
+        RearRight => [d.width, d.height],
+        _ => [0.0, 0.0],
+    }
+}
+
+/// Where the Job Origin is on the design for these settings: the machine origin with Coordinate
+/// assolute, else the chosen one of the nine points of the job's box. None with nothing to send.
+pub fn job_origin_design(doc: &Document, selection: &[u64], opts: &JobOptions) -> Option<P2> {
+    if opts.start_from == StartFrom::AbsoluteCoords {
+        return Some(machine_origin_design(doc));
+    }
+    let mut bounds = BBox::empty();
+    for s in job_shapes(doc, selection, opts) {
+        bounds.union(&s.bbox());
+    }
+    bounds.is_valid().then(|| origin_box(doc, selection, opts, bounds).anchor(opts.job_origin))
+}
+
+/// Build the job in world coordinates (mm).
+pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
+    let mut job = Job::default();
+    let shapes = job_shapes(doc, selection, opts);
     let mut bounds = BBox::empty();
     for s in &shapes {
         bounds.union(&s.bbox());
@@ -1060,16 +1104,7 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
     }
     job.bounds = Some(bounds);
     // "Usa origine selezione": the origin comes from the selected shapes' box
-    let mut origin_box = bounds;
-    if opts.selection_origin && !selection.is_empty() {
-        let mut sb = BBox::empty();
-        for s in doc.shapes.iter().filter(|s| selection.contains(&s.id)) {
-            sb.union(&s.bbox());
-        }
-        if sb.is_valid() {
-            origin_box = sb;
-        }
-    }
+    let origin_box = origin_box(doc, selection, opts, bounds);
     let mut pos = match opts.start_from {
         StartFrom::AbsoluteCoords => [0.0, 0.0],
         _ => origin_box.anchor(opts.job_origin),
@@ -1533,7 +1568,7 @@ pub fn fire_off_lines() -> Vec<String> {
 }
 
 /// World point to machine coordinates for the chosen start mode.
-fn to_machine(doc: &Document, job: &Job, opts: &JobOptions, p: P2) -> P2 {
+pub fn to_machine(doc: &Document, job: &Job, opts: &JobOptions, p: P2) -> P2 {
     let d = &doc.device;
     match opts.start_from {
         StartFrom::AbsoluteCoords => {

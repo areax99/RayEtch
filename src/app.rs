@@ -413,6 +413,16 @@ pub struct RayEtch {
     pub device_sel: Option<usize>,
     /// The Periferiche window, open when Some.
     pub devices_ui: Option<crate::devices::DevicesUi>,
+    /// The Periferiche window was closed with no laser in the list: the warning asking what to do
+    pub no_device_warning: bool,
+    /// A job going to a Ruida or Galvo laser: its outcome, when it comes
+    pub device_job: Option<std::sync::mpsc::Receiver<String>>,
+    /// Inquadra continuamente: the frame's lines, sent again each time they end
+    pub frame_loop: Option<Vec<String>>,
+    /// A problem found when Avvia was pressed (the job leaves the work area): asked first
+    pub start_warning: Option<String>,
+    /// Galvo: the live framing window
+    pub live_frame: Option<crate::framing::LiveFrame>,
 }
 
 /// An action that closes the current project and waits for Salva / Non salvare / Annulla.
@@ -443,9 +453,14 @@ impl RayEtch {
         app.auto_update_pending = app.screenshot.is_none()
             && crate::i18n::load_json::<bool>("update_auto.json").unwrap_or(true)
             && crate::i18n::load_json::<u64>("update_check_day.json") != Some(crate::update::today());
-        // start with the default laser from Periferiche
-        if let Some(i) = app.device_list.default {
+        // start with the default laser from Periferiche; a single laser is chosen by itself
+        if let Some(i) = app.device_list.default.or((app.device_list.devices.len() == 1).then_some(0)) {
             app.use_device(i);
+        }
+        // the first time, with no laser yet, the Periferiche window opens by itself (the LightBurn
+        // guide "Find My Laser": "the Devices window will open automatically")
+        if app.screenshot.is_none() && app.device_list.devices.is_empty() {
+            app.open_devices();
         }
         // test hook: show the save question at start (for --screenshot checks)
         if std::env::var_os("RAYETCH_SHOW_SAVE_PROMPT").is_some() {
@@ -563,6 +578,22 @@ impl RayEtch {
                 app.selection = vec![img, c];
                 app.apply_mask();
                 app.flatten_mask();
+            }
+            // RAYETCH_OPEN=devwizard: Periferiche with Crea manualmente at its origin step
+            if v.contains("devwizard") {
+                app.open_devices();
+                if let Some(st) = app.devices_ui.as_mut() {
+                    let mut d = Device::default();
+                    d.name = "Il mio laser".into();
+                    st.wizard = Some(crate::devices::NewDeviceWizard { step: 3, d });
+                }
+            }
+            // RAYETCH_OPEN=devgalvo: Impostazioni periferica on its first tab for a galvo laser
+            if v.contains("devgalvo") {
+                app.doc.device.controller = crate::devicetypes::GALVO.into();
+                crate::devicetypes::apply_type_defaults(&mut app.doc.device);
+                app.show_device = true;
+                app.device_tab = 1;
             }
             if v.contains("movetab") {
                 app.right_tab = RightTab::Move;
@@ -899,6 +930,11 @@ impl RayEtch {
             device_list: crate::devices::DeviceList::load(),
             device_sel: None,
             devices_ui: None,
+            no_device_warning: false,
+            device_job: None,
+            frame_loop: None,
+            start_warning: None,
+            live_frame: None,
         }
     }
 
@@ -1405,6 +1441,8 @@ impl RayEtch {
     pub fn job_gcode(&self) -> (Job, String) {
         let job = self.plan_job();
         let g = self.rotary_axis_text(gcode::write_gcode(&self.doc, &job, &self.output_opts()));
+        // Marlin and G-code personalizzato speak their own G-code
+        let g = crate::devicetypes::flavor_gcode(&g, &self.doc.device);
         (job, g)
     }
 
@@ -1413,7 +1451,7 @@ impl RayEtch {
     pub fn test_job(&self, doc: &Document) -> (Job, String) {
         let opts = gcode::JobOptions { selected_only: false, ..self.job_opts.clone() };
         let job = gcode::plan(doc, &[], &opts);
-        let g = gcode::write_gcode(doc, &job, &opts);
+        let g = crate::devicetypes::flavor_gcode(&gcode::write_gcode(doc, &job, &opts), &doc.device);
         (job, g)
     }
 
@@ -1449,8 +1487,49 @@ impl RayEtch {
     }
 
     pub fn stop_job(&mut self) {
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Galvo {
+            std::thread::spawn(|| {
+                let _ = crate::galvo::stop();
+            });
+        }
         self.laser.send(Cmd::StopJob);
         self.paused = false;
+    }
+
+    /// Send the job to a Ruida controller over the network (*untested*).
+    fn send_ruida(&mut self, job: &Job) {
+        let ip = self.doc.device.ruida.ip.trim().to_string();
+        if ip.is_empty() {
+            self.status = tr("Manca l'indirizzo IP del controller Ruida (Impostazioni periferica): usa Salva per avere il file .rd da caricare con la chiavetta.").into();
+            return;
+        }
+        let data = crate::devicetypes::ruida_file(&self.doc, job, &self.output_opts());
+        let magic = self.doc.device.ruida.magic;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.device_job = Some(rx);
+        self.status = trf("Invio del lavoro al Ruida {}…", &[&ip]);
+        std::thread::spawn(move || {
+            let r = crate::devicetypes::ruida_send(&ip, magic, &data);
+            let _ = tx.send(match r {
+                Ok(()) => tr("Lavoro inviato al controller Ruida").to_string(),
+                Err(e) => trf("Invio al Ruida non riuscito: {}", &[&e]),
+            });
+        });
+    }
+
+    /// Send the job to a galvo board over USB (*untested*).
+    fn send_galvo(&mut self, job: &Job) {
+        let packets = crate::devicetypes::jcz_packets(&crate::devicetypes::galvo_list(&self.doc, job));
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.device_job = Some(rx);
+        self.status = tr("Invio del lavoro al laser Galvo…").into();
+        std::thread::spawn(move || {
+            let r = crate::galvo::run_job(packets, |_, _| {});
+            let _ = tx.send(match r {
+                Ok(()) => tr("Lavoro inviato al laser Galvo").to_string(),
+                Err(e) => trf("Invio al Galvo non riuscito: {}", &[&e]),
+            });
+        });
     }
 
     pub fn save_gcode(&mut self) {
@@ -1462,6 +1541,22 @@ impl RayEtch {
     pub fn write_gcode_file(&mut self, job: Job, g: String, name: &str) {
         if job.moves.is_empty() {
             self.status = tr("Niente da emettere: aggiungi forme su un livello con Emissione attiva.").into();
+            return;
+        }
+        // a Ruida laser takes .rd files (the panel can run them from a USB stick)
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Ruida {
+            let opts = self.output_opts();
+            let data = crate::devicetypes::ruida_file(&self.doc, &job, &opts);
+            let rd = name.rsplit_once('.').map(|(b, _)| format!("{b}.rd")).unwrap_or_else(|| format!("{name}.rd"));
+            let Some(p) = rfd::FileDialog::new().add_filter("Ruida", &["rd"]).set_file_name(rd).save_file() else { return };
+            match std::fs::write(&p, data) {
+                Ok(()) => self.status = trf("File Ruida salvato in {}", &[&p.display()]),
+                Err(e) => self.status = trf("Impossibile salvare il file: {}", &[&e]),
+            }
+            return;
+        }
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Galvo {
+            self.status = tr("I laser Galvo ricevono il lavoro direttamente via USB: usa Avvia.").into();
             return;
         }
         let Some(p) = rfd::FileDialog::new().add_filter("G-code", &["gc", "nc", "gcode"]).set_file_name(name).save_file() else { return };
@@ -1487,8 +1582,39 @@ impl RayEtch {
         self.start_job_now();
     }
 
+    /// What could go wrong with the job as placed: in Coordinate assolute, shapes outside the
+    /// work area (GRBL then stops with ALARM:2 and the job is lost).
+    pub fn start_problem(&self) -> Option<String> {
+        let opts = self.output_opts();
+        if opts.start_from != gcode::StartFrom::AbsoluteCoords {
+            return None;
+        }
+        let job = self.plan_job();
+        let b = job.bounds?;
+        let (w, h) = (self.doc.device.width, self.doc.device.height);
+        let tol = 0.01;
+        (b.min[0] < -tol || b.min[1] < -tol || b.max[0] > w + tol || b.max[1] > h + tol).then(|| {
+            trf("Il lavoro esce dall'area di lavoro ({} × {} mm): con Coordinate assolute il laser si fermerebbe con un allarme. Sposta le forme dentro l'area, oppure usa Posizione corrente / Origine utente.", &[&format!("{w:.0}"), &format!("{h:.0}")])
+        })
+    }
+
     /// Start the job without the checklist (it has been ticked, or is off).
     pub fn start_job_now(&mut self) {
+        // a galvo frames first, then starts from the live framing window ("Require framing
+        // before start", Galvo Framing guide)
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Galvo && self.doc.device.frame_before_start && self.live_frame.is_none() {
+            self.open_live_frame();
+            return;
+        }
+        // a job that would leave the work area: said first, the person chooses (Job Control
+        // guide: "LightBurn may give you a warning message")
+        if self.start_warning.is_none() {
+            if let Some(m) = self.start_problem() {
+                self.start_warning = Some(m);
+                return;
+            }
+        }
+        self.start_warning = None;
         // codes with variable text show the counter, the CSV row and the clock as they are now
         crate::barcode::refresh_variable(self);
         let (job, g) = self.job_gcode();
@@ -1499,6 +1625,16 @@ impl RayEtch {
         if job.moves.is_empty() {
             self.status = tr("Niente da incidere: aggiungi forme su un livello con Emissione attiva.").into();
             return;
+        }
+        // Ruida (network) and Galvo (USB) aren't on the serial connection: a thread of their own
+        match crate::devicetypes::kind(&self.doc.device) {
+            crate::devicetypes::Kind::Ruida => return self.send_ruida(&job),
+            crate::devicetypes::Kind::Galvo => return self.send_galvo(&job),
+            crate::devicetypes::Kind::NoMachine => {
+                self.status = tr("«Nessuna macchina» è un segnaposto: scegli un laser vero in Periferiche, oppure usa Salva G-code.").into();
+                return;
+            }
+            _ => {}
         }
         if self.connected.is_none() {
             self.status = tr("Nessun laser trovato: collegalo con il cavo USB oppure usa Salva G-code.").into();
@@ -1564,30 +1700,57 @@ impl RayEtch {
     }
 
     pub fn frame_job(&mut self) {
+        // a galvo frames with its red dot, in the live framing window
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Galvo {
+            self.open_live_frame();
+            return;
+        }
         let job = self.plan_job();
         if job.bounds.is_none() {
             self.status = tr("Niente da inquadrare.").into();
             return;
         }
         let lines = self.rotary_axis_lines(gcode::frame_gcode(&self.doc, &job, &self.output_opts(), self.jog_speed, &self.frame_power()));
-        self.send_lines(lines);
+        let lines = self.flavor_lines(lines);
+        self.frame_lines(lines);
+    }
+
+    /// Lines sent to the laser in the device type's G-code (Marlin, custom).
+    fn flavor_lines(&self, lines: Vec<String>) -> Vec<String> {
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Grbl {
+            return lines;
+        }
+        crate::devicetypes::flavor_gcode(&lines.join("\n"), &self.doc.device).lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect()
     }
 
     /// Trace the rubber-band outline around the shapes (beam at 1%), at the Move panel speed.
     pub fn frame_outline_job(&mut self) {
         let job = self.plan_job();
-        let lines = gcode::outline_frame_gcode(&self.doc, &job, &self.job_opts, self.jog_speed, &self.frame_power());
+        if crate::devicetypes::kind(&self.doc.device) == crate::devicetypes::Kind::Galvo {
+            self.open_live_frame();
+            if let Some(lf) = self.live_frame.as_mut() {
+                lf.style = crate::framing::Style::Hull;
+                lf.dirty = true;
+            }
+            return;
+        }
+        let lines = gcode::outline_frame_gcode(&self.doc, &job, &self.output_opts(), self.jog_speed, &self.frame_power());
         if lines.is_empty() {
             self.status = tr("Niente da inquadrare.").into();
             return;
         }
-        self.send_lines(lines);
+        let lines = self.flavor_lines(lines);
+        self.frame_lines(lines);
     }
 
     /// Automatic connection: while no laser answers, try the chosen port (or every port when
     /// "Automatica" is chosen) one at a time; keep a port only when GRBL answers on it.
     pub fn auto_connect(&mut self, ctx: &egui::Context) {
         if self.screenshot.is_some() {
+            return;
+        }
+        // "Nessuna macchina", Ruida (network) and Galvo (USB) aren't found on serial ports
+        if !crate::devicetypes::is_serial_gcode(&self.doc.device) {
             return;
         }
         let now = Instant::now();
@@ -1656,7 +1819,28 @@ impl RayEtch {
         ac.pending = true;
         ac.quiet = true;
         self.machine_state = tr("In cerca del laser…").into();
+        let proto = match crate::devicetypes::kind(&self.doc.device) {
+            crate::devicetypes::Kind::Marlin => crate::laser::Proto::Marlin,
+            crate::devicetypes::Kind::Custom if self.doc.device.custom_gcode.ping_pong => crate::laser::Proto::PingPong,
+            _ => crate::laser::Proto::Grbl,
+        };
+        self.laser.send(Cmd::Protocol(proto));
         self.laser.send(Cmd::Connect(p, self.doc.device.baud));
+    }
+
+    /// Right-click on Periferiche: drop the connection and look for the laser again at once.
+    pub fn reconnect_laser(&mut self) {
+        self.laser.send(Cmd::Disconnect);
+        self.autocon.queue.clear();
+        self.autocon.pending = false;
+        self.autocon.verified = false;
+        self.autocon.verify_deadline = None;
+        self.autocon.quiet = true;
+        self.autocon.next_try = Instant::now() + AUTOCONNECT_NEXT;
+        self.connected = None;
+        self.job_progress = None;
+        self.status = tr("Ricollegamento al laser…").into();
+        self.machine_state = tr("In cerca del laser…").into();
     }
 
     pub fn send_lines(&mut self, lines: Vec<String>) {
@@ -1678,6 +1862,14 @@ impl RayEtch {
     }
 
     pub fn poll_laser(&mut self) {
+        // the answer of a Ruida / Galvo send
+        if let Some(rx) = &self.device_job {
+            if let Ok(m) = rx.try_recv() {
+                self.status = m.clone();
+                self.push_console(m);
+                self.device_job = None;
+            }
+        }
         for ev in self.laser.poll() {
             match ev {
                 Ev::Connected(n) => {
@@ -1744,13 +1936,19 @@ impl RayEtch {
                         self.machine_setting_received(&l);
                     }
                     let low = l.to_ascii_lowercase();
-                    if !self.autocon.verified && (low.contains("grbl") || low.starts_with('<') || low == "ok") {
+                    if !self.autocon.verified && (low.contains("grbl") || low.starts_with('<') || low == "ok" || low.contains("marlin") || low.starts_with("ok ")) {
                         self.mark_laser_found();
                     }
                     self.push_console(format!("< {l}"))
                 }
                 Ev::Sent(l) => self.push_console(format!("> {l}")),
                 Ev::Progress(a, b) => self.job_progress = Some((a, b.max(1))),
+                // Inquadra continuamente: the frame ended, it goes again
+                Ev::JobDone(_) if self.frame_loop.is_some() => {
+                    if let Some(l) = self.frame_loop.clone() {
+                        self.laser.send(Cmd::Lines(l, true));
+                    }
+                }
                 Ev::JobDone(errors) => {
                     self.job_progress = None;
                     self.paused = false;
@@ -1804,6 +2002,11 @@ impl RayEtch {
         self.console.push(trf("Collegato a {}", &[&n]));
         self.status = trf("Collegato a {}", &[&n]);
         self.machine_state = tr("Collegato").into();
+        // "Home automatico al collegamento"
+        if self.doc.device.auto_home {
+            self.push_console(tr("Home automatico all'avvio ($H)").into());
+            self.send_lines(vec![crate::gcode::HOME_CMD.into()]);
+        }
     }
 
     pub fn push_console(&mut self, l: String) {

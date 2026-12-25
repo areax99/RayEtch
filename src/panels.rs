@@ -2583,8 +2583,13 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
     switch(ui, &mut app.job_opts.optimize, tr("Ottimizza il percorso (interni prima, percorso più breve)"));
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.add(egui::Button::new(tr("Periferiche")).min_size(vec2(100.0, 26.0))).clicked() {
+        let r = ui.add(egui::Button::new(tr("Periferiche")).min_size(vec2(100.0, 26.0))).on_hover_text(tr("Clic destro: ricollega il laser (dopo una disconnessione o un allarme)"));
+        if r.clicked() {
             app.open_devices();
+        }
+        // the LightBurn guide "Connecting to Your Laser": right-clicking Devices reconnects
+        if r.secondary_clicked() {
+            app.reconnect_laser();
         }
         let shown = app.device_sel.and_then(|i| app.device_list.devices.get(i)).map(|d| d.name.clone()).unwrap_or_else(|| tr("Nessuna macchina").to_string());
         let mut pick = None;
@@ -2624,6 +2629,10 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
         ui.painter().circle_filled(r.center(), 4.5, dot);
         ui.label(egui::RichText::new(txt).color(crate::theme::p().text_dim));
     });
+    // no port at all: the guide's reasons
+    if app.connected.is_none() && crate::laser::ports_ready() && app.ports.is_empty() && crate::devicetypes::is_serial_gcode(&app.doc.device) {
+        ui.label(egui::RichText::new(tr("Nessuna porta trovata: il laser non è collegato bene, è spento o manca il driver USB (quasi sempre CH340).")).small().color(egui::Color32::from_rgb(255, 150, 30)));
+    }
     ui.label(egui::RichText::new(trf("Dispositivo: {} ({} × {} mm) — stato: {}", &[&app.doc.device.name, &format!("{:.0}", app.doc.device.width), &format!("{:.0}", app.doc.device.height), &app.machine_state])).color(crate::theme::p().text_dim));
 }
 
@@ -3787,6 +3796,8 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
 }
 
 pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
+    crate::framing::windows(app, ctx);
+    crate::devices::no_device_window(app, ctx);
     crate::movepanel::positions_window(app, ctx);
     offset_window(app, ctx);
     crate::editops::windows(app, ctx);

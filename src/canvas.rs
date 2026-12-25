@@ -1474,12 +1474,17 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
         painter.line_segment([c - vec2(10.0, 0.0), c + vec2(10.0, 0.0)], Stroke::new(1.0, g));
         painter.line_segment([c - vec2(0.0, 10.0), c + vec2(0.0, 10.0)], Stroke::new(1.0, g));
     }
-    // job origin marker when not absolute
-    if app.job_opts.start_from != crate::gcode::StartFrom::AbsoluteCoords {
-        let jb = if app.job_opts.selected_only { app.doc.bbox_of(&app.selection) } else { app.doc.bbox_all() };
-        if jb.is_valid() {
-            let c = xf.to_screen(jb.anchor(app.job_opts.job_origin));
-            painter.circle_filled(c, 3.5, Color32::from_rgb(0, 150, 0));
+    // the machine origin (red square) and the Job Origin (green square), as in the LightBurn
+    // guide "Coordinates and Job Origin": with Coordinate assolute both are on the same corner;
+    // with Posizione corrente / Origine utente the green one is on the chosen point of the box
+    // round everything the job sends (the same box the G-code uses)
+    {
+        let opts = app.output_opts();
+        let m = xf.to_screen(crate::gcode::machine_origin_design(&app.doc));
+        painter.rect_filled(Rect::from_center_size(m, vec2(9.0, 9.0)), 1.0, Color32::from_rgb(220, 40, 40));
+        if let Some(j) = crate::gcode::job_origin_design(&app.doc, &app.selection, &opts) {
+            let c = xf.to_screen(j);
+            painter.rect_filled(Rect::from_center_size(c, vec2(7.0, 7.0)), 1.0, Color32::from_rgb(40, 200, 60));
         }
     }
 

@@ -402,6 +402,17 @@ pub struct Device {
     /// "EnableZ": the laser has a Z axis; layers' Z offsets then move it (and Prova messa a fuoco
     /// can run). Off by default, as in the original
     pub enable_z: bool,
+    /// "Auto 'home' your laser on startup" (Find My Laser, GCode devices): $H once the laser
+    /// answers after connecting. Off by default: without homing switches GRBL answers error:9
+    pub auto_home: bool,
+    /// "Frame Continuously": the frame repeats until the person says the material is in place
+    pub frame_continuous: bool,
+    /// Galvo: Avvia opens the live framing window first ("Require framing before start")
+    pub frame_before_start: bool,
+    /// G-code personalizzato's templates, a Ruida's address, a galvo's lens (devicetypes.rs)
+    pub custom_gcode: crate::devicetypes::CustomGcode,
+    pub ruida: crate::devicetypes::RuidaSettings,
+    pub galvo: crate::devicetypes::GalvoSettings,
     /// "Imposta posizione fine" (EnableUserFinish, UserFinishX / UserFinishY in
     /// Protocol_GCode_Base::CacheSettings 0x1005e9908): where the head goes at the end of a job
     /// in absolute coordinates; None = the origin
@@ -543,6 +554,12 @@ impl Default for Device {
             origin: OriginCorner::FrontLeft,
             dynamic_power: true,
             enable_z: false,
+            auto_home: false,
+            frame_continuous: false,
+            frame_before_start: true,
+            custom_gcode: Default::default(),
+            ruida: Default::default(),
+            galvo: Default::default(),
             finish_pos: None,
             air_assist_m7: false,
             fire_power: 2.0,

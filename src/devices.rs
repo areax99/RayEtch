@@ -59,7 +59,224 @@ pub const SETTINGS_WAIT_MS: u64 = 2000;
 pub const SETTINGS_PAUSE_MS: u64 = 200;
 
 /// Controller types offered by "Crea manualmente" (RayEtch speaks GRBL G-code).
-pub const CONTROLLERS: &[&str] = &["GRBL", "GRBL-M3", "grblHAL"];
+pub const CONTROLLERS: &[&str] = &["GRBL", "GRBL-M3", "grblHAL", crate::devicetypes::MARLIN, crate::devicetypes::CUSTOM, crate::devicetypes::RUIDA, crate::devicetypes::GALVO];
+/// The "No Machine" device type: a placeholder of any size, never connected (the LightBurn
+/// guide "Create Manually").
+pub const NO_MACHINE: &str = "Nessuna macchina";
+
+/// "Crea manualmente" as the original's New Device Wizard: device type, connection, name and work
+/// area, origin and homing, then a summary with Indietro / Fine.
+pub struct NewDeviceWizard {
+    pub step: u8,
+    pub d: Device,
+}
+
+impl NewDeviceWizard {
+    fn no_machine(&self) -> bool {
+        self.d.controller == NO_MACHINE
+    }
+    fn next(&mut self) {
+        self.step = match self.step {
+            // a placeholder has no connection
+            0 if self.no_machine() => 2,
+            s => (s + 1).min(4),
+        };
+    }
+    fn back(&mut self) {
+        self.step = match self.step {
+            2 if self.no_machine() => 0,
+            s => s.saturating_sub(1),
+        };
+    }
+}
+
+fn origin_name(o: OriginCorner) -> &'static str {
+    match o {
+        OriginCorner::FrontLeft => tr("Anteriore sinistra"),
+        OriginCorner::RearLeft => tr("Posteriore sinistra"),
+        OriginCorner::FrontRight => tr("Anteriore destra"),
+        OriginCorner::RearRight => tr("Posteriore destra"),
+    }
+}
+
+/// The work area as a square with a button in each corner for the origin.
+fn origin_picker(ui: &mut egui::Ui, o: &mut OriginCorner) {
+    let (rect, _) = ui.allocate_exact_size(vec2(200.0, 150.0), egui::Sense::hover());
+    let inner = rect.shrink(18.0);
+    ui.painter().rect_stroke(inner, 2.0, Stroke::new(1.5, crate::theme::p().text_dim), egui::StrokeKind::Middle);
+    ui.painter().text(inner.center(), egui::Align2::CENTER_CENTER, tr("Area di lavoro"), egui::FontId::proportional(12.0), crate::theme::p().text_dim);
+    for (c, at) in [
+        (OriginCorner::RearLeft, inner.left_top()),
+        (OriginCorner::RearRight, inner.right_top()),
+        (OriginCorner::FrontLeft, inner.left_bottom()),
+        (OriginCorner::FrontRight, inner.right_bottom()),
+    ] {
+        let r = egui::Rect::from_center_size(at, vec2(22.0, 22.0));
+        let resp = ui.interact(r, ui.scope_id().with(("origin", c as u8)), egui::Sense::click()).on_hover_text(origin_name(c));
+        let on = *o == c;
+        ui.painter().circle(at, 8.0, if on { ACCENT } else { crate::theme::p().field }, Stroke::new(1.5, if on { ACCENT } else { crate::theme::p().text_dim }), );
+        if resp.clicked() {
+            *o = c;
+        }
+    }
+}
+
+/// One step of the wizard; Some(true) when Fine was pressed, Some(false) on Annulla.
+fn wizard_window(w: &mut NewDeviceWizard, ctx: &egui::Context) -> Option<bool> {
+    let mut out = None;
+    let mut open = true;
+    let titles = [tr("Tipo di dispositivo"), tr("Tipo di connessione"), tr("Nome e area di lavoro"), tr("Origine e Home"), tr("Riepilogo")];
+    theme::centered(ctx, "new_device_wizard", egui::Window::new(tr("Nuovo dispositivo")).open(&mut open).resizable(false).collapsible(false).fixed_size(vec2(520.0, 380.0))).show(ctx, |ui| {
+        ui.label(egui::RichText::new(titles[w.step as usize]).strong().size(15.0));
+        ui.separator();
+        ui.set_min_height(300.0);
+        match w.step {
+            0 => {
+                ui.label(tr("Scegli il controller del laser. Se non hai ancora un laser, scegli «Nessuna macchina» per usare il programma con un segnaposto."));
+                ui.add_space(6.0);
+                for (c, info) in [
+                    ("GRBL", tr("GRBL 1.1f o più recente (quasi tutti i laser a diodo)")),
+                    ("GRBL-M3", tr("GRBL 1.1e o più vecchio (senza potenza dinamica M4)")),
+                    ("grblHAL", tr("grblHAL (schede a 32 bit)")),
+                    (crate::devicetypes::MARLIN, tr("Marlin (schede da stampante 3D con laser)")),
+                    (crate::devicetypes::CUSTOM, tr("G-code personalizzato (intestazione e comandi del laser a scelta)")),
+                    (crate::devicetypes::RUIDA, tr("Ruida (laser CO2 con controller DSP)")),
+                    (crate::devicetypes::GALVO, tr("Galvo JCZ / EZCad2 (laser a fibra e galvo)")),
+                    (NO_MACHINE, tr("Nessuna macchina: un segnaposto, senza collegamento")),
+                ] {
+                    if ui.radio(w.d.controller == c, info).clicked() {
+                        w.d.controller = c.into();
+                        w.d.dynamic_power = c != "GRBL-M3";
+                        crate::devicetypes::apply_type_defaults(&mut w.d);
+                    }
+                }
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(tr("Marlin, G-code personalizzato, Ruida e Galvo sono nuovi in RayEtch e non ancora provati su macchine vere.")).small().color(Color32::from_rgb(255, 150, 30)));
+            }
+            1 if crate::devicetypes::kind(&w.d) == crate::devicetypes::Kind::Ruida => {
+                ui.label(tr("I controller Ruida si collegano in rete (Ethernet): scrivi il loro indirizzo IP, quello mostrato sul pannello. Lascialo vuoto per salvare solo i file .rd da caricare con la chiavetta USB."));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Indirizzo IP"));
+                    ui.add(egui::TextEdit::singleline(&mut w.d.ruida.ip).hint_text("192.168.1.100").desired_width(180.0));
+                });
+            }
+            1 if crate::devicetypes::kind(&w.d) == crate::devicetypes::Kind::Galvo => {
+                ui.label(tr("Le schede Galvo JCZ si collegano con il cavo USB e si trovano da sole. Su Windows serve il driver WinUSB (per esempio con Zadig); su Linux il permesso di usare la porta USB."));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Campo della lente (mm)"));
+                    if ui.add(crate::i18n::dv(&mut w.d.galvo.lens_mm).speed(1.0).range(10.0..=600.0)).changed() {
+                        w.d.width = w.d.galvo.lens_mm;
+                        w.d.height = w.d.galvo.lens_mm;
+                    }
+                });
+            }
+            1 => {
+                ui.label(tr("Come è collegato il laser al computer."));
+                ui.add_space(6.0);
+                let _ = ui.radio(true, tr("Seriale/USB (cavo USB: il più comune)"));
+                ui.add_enabled(false, egui::RadioButton::new(false, tr("Ethernet o Wi-Fi/TCP (non disponibile in RayEtch)")));
+                ui.add_space(10.0);
+                egui::Grid::new("wiz_conn").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    ui.label(tr("Porta"));
+                    let shown = if w.d.port.is_empty() { tr("Automatica (la prima trovata)").to_string() } else { w.d.port.clone() };
+                    egui::ComboBox::from_id_salt("wiz_port").width(280.0).selected_text(shown).show_ui(ui, |ui| {
+                        if ui.selectable_label(w.d.port.is_empty(), tr("Automatica (la prima trovata)")).clicked() {
+                            w.d.port.clear();
+                        }
+                        for p in crate::laser::list_ports() {
+                            if ui.selectable_label(w.d.port == p, &p).clicked() {
+                                w.d.port = p;
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Baud"));
+                    egui::ComboBox::from_id_salt("wiz_baud").selected_text(w.d.baud.to_string()).show_ui(ui, |ui| {
+                        for b in [9600u32, 57600, 115200, 230400, 250000] {
+                            ui.selectable_value(&mut w.d.baud, b, b.to_string());
+                        }
+                    });
+                    ui.end_row();
+                });
+            }
+            2 => {
+                ui.label(tr("Dai un nome al laser (utile se ne hai più d'uno) e indica la sua area di lavoro: potrai cambiarla dopo in Impostazioni periferica."));
+                ui.add_space(6.0);
+                egui::Grid::new("wiz_size").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    ui.label(tr("Nome"));
+                    ui.add(egui::TextEdit::singleline(&mut w.d.name).desired_width(260.0));
+                    ui.end_row();
+                    ui.label(tr("Larghezza area (mm)"));
+                    ui.add(crate::i18n::dv(&mut w.d.width).speed(1.0).range(10.0..=15000.0));
+                    ui.end_row();
+                    ui.label(tr("Altezza area (mm)"));
+                    ui.add(crate::i18n::dv(&mut w.d.height).speed(1.0).range(10.0..=15000.0));
+                    ui.end_row();
+                });
+            }
+            3 => {
+                ui.label(tr("L'origine è il punto 0,0 del laser. Nei laser G-code è quasi sempre l'angolo anteriore sinistro: se è sbagliata, il lavoro esce specchiato o capovolto."));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    origin_picker(ui, &mut w.d.origin);
+                    ui.vertical(|ui| {
+                        ui.add_space(40.0);
+                        ui.label(egui::RichText::new(origin_name(w.d.origin)).strong());
+                    });
+                });
+                if !w.no_machine() {
+                    crate::panels::switch(ui, &mut w.d.auto_home, tr("Esegui Home quando il laser si collega"));
+                    ui.label(egui::RichText::new(tr("Attiva Home automatico solo se il laser ha i finecorsa: senza, GRBL risponde error:9.")).small().color(Color32::from_rgb(255, 150, 30)));
+                }
+            }
+            _ => {
+                ui.label(tr("Controlla le scelte: «Indietro» per correggere, «Fine» per creare il dispositivo."));
+                ui.add_space(6.0);
+                egui::Grid::new("wiz_sum").num_columns(2).spacing(vec2(16.0, 5.0)).show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                        ui.label(egui::RichText::new(k).color(crate::theme::p().text_dim));
+                        ui.label(v);
+                        ui.end_row();
+                    };
+                    row(ui, tr("Nome"), w.d.name.clone());
+                    row(ui, tr("Controller"), w.d.controller.clone());
+                    if !w.no_machine() {
+                        row(ui, tr("Collegamento"), format!("{} · {} baud", if w.d.port.is_empty() { tr("Automatica (la prima trovata)").to_string() } else { w.d.port.clone() }, w.d.baud));
+                    }
+                    row(ui, tr("Area di lavoro"), format!("{:.0} × {:.0} mm", w.d.width, w.d.height));
+                    row(ui, tr("Origine macchina"), origin_name(w.d.origin).to_string());
+                    if !w.no_machine() {
+                        row(ui, tr("Home automatico"), if w.d.auto_home { tr("Sì") } else { tr("No") }.to_string());
+                    }
+                });
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::cancel()).clicked() {
+                out = Some(false);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w.step == 4 {
+                    if ui.add_enabled(!w.d.name.trim().is_empty(), egui::Button::new(tr("Fine")).fill(Color32::from_rgb(170, 70, 20)).min_size(vec2(90.0, 26.0))).clicked() {
+                        out = Some(true);
+                    }
+                } else if ui.add_enabled(w.step != 2 || !w.d.name.trim().is_empty(), egui::Button::new(tr("Avanti")).fill(Color32::from_rgb(170, 70, 20)).min_size(vec2(90.0, 26.0))).clicked() {
+                    w.next();
+                }
+                if ui.add_enabled(w.step > 0, egui::Button::new(tr("Indietro")).min_size(vec2(90.0, 26.0))).clicked() {
+                    w.back();
+                }
+            });
+        });
+    });
+    if !open {
+        out = Some(false);
+    }
+    out
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -319,6 +536,8 @@ pub struct DevicesUi {
     pub finder: Option<Finder>,
     /// Device being created or changed: (index to replace, draft).
     pub editor: Option<(Option<usize>, Device)>,
+    /// "Crea manualmente": the New Device Wizard
+    pub wizard: Option<NewDeviceWizard>,
 }
 
 pub struct Finder {
@@ -365,7 +584,7 @@ impl RayEtch {
     pub fn open_devices(&mut self) {
         let list = self.device_list.clone();
         let selected = self.device_sel.filter(|i| *i < list.devices.len()).or(list.default);
-        self.devices_ui = Some(DevicesUi { list, selected, finder: None, editor: None });
+        self.devices_ui = Some(DevicesUi { list, selected, finder: None, editor: None, wizard: None });
     }
 
     /// Use a saved device: its settings go to the document, its port to the connection box.
@@ -409,7 +628,7 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
     let mut keep = true;
     let mut accept = false;
 
-    if st.finder.is_none() && st.editor.is_none() {
+    if st.finder.is_none() && st.editor.is_none() && st.wizard.is_none() {
         let mut open = true;
         theme::centered(ctx, "devices", egui::Window::new(tr("Periferiche")).open(&mut open).resizable(false).collapsible(false).fixed_size(vec2(600.0, 520.0))).show(ctx, |ui| {
             ui.label(tr("Elenco periferiche personali"));
@@ -467,7 +686,7 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
                 if ui.add(egui::Button::new(tr("Crea manualmente")).min_size(bw)).clicked() {
                     let mut d = Device::default();
                     d.name = tr("Il mio laser").into();
-                    st.editor = Some((None, d));
+                    st.wizard = Some(NewDeviceWizard { step: 0, d });
                 }
                 if ui.add(egui::Button::new(tr("Importa")).min_size(bw)).clicked() {
                     if let Some(p) = rfd::FileDialog::new().add_filter("RayEtch device", &["bfdevice", "json"]).pick_file() {
@@ -541,7 +760,20 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
                 ui.set_min_size(vec2(550.0, 190.0));
                 egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
                     if f.results.is_empty() {
-                        ui.label(egui::RichText::new(if f.done { tr("Nessun controller ha risposto. Controlla cavo, alimentazione e driver USB, poi riprova, oppure crea il dispositivo a mano.") } else { tr("In attesa di risposte…") }).color(crate::theme::p().text_dim));
+                        if f.done {
+                            // the guide's Troubleshooting, in short
+                            ui.label(egui::RichText::new(tr("Nessun controller ha risposto. Prova così:")).color(crate::theme::p().text_dim));
+                            for t in [
+                                tr("• il laser è acceso, collegato con il cavo USB e ha finito i movimenti di accensione (Home)"),
+                                tr("• chiudi gli altri programmi che usano il laser (LightBurn, LaserGRBL, LaserCAD…): solo uno alla volta può parlargli"),
+                                tr("• installa il driver del laser: quasi tutti i laser a diodo usano il driver CH340"),
+                                tr("• i controller Marlin e alcuni laser in rete non si trovano da soli: usa «Crea manualmente»"),
+                            ] {
+                                ui.label(egui::RichText::new(t).color(crate::theme::p().text_dim));
+                            }
+                        } else {
+                            ui.label(egui::RichText::new(tr("In attesa di risposte…")).color(crate::theme::p().text_dim));
+                        }
                     }
                     for (i, r) in f.results.iter().enumerate() {
                         let size = match (r.width, r.height) {
@@ -586,7 +818,23 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
         }
     }
 
-    // ---- Crea manualmente / Modifica / confirm a found device
+    // ---- Crea manualmente: the wizard
+    if let Some(w) = st.wizard.as_mut() {
+        match wizard_window(w, ctx) {
+            Some(true) => {
+                let d = st.wizard.take().unwrap().d;
+                st.list.devices.push(d);
+                st.selected = Some(st.list.devices.len() - 1);
+                if st.list.default.is_none() {
+                    st.list.default = st.selected;
+                }
+            }
+            Some(false) => st.wizard = None,
+            None => {}
+        }
+    }
+
+    // ---- Modifica / confirm a found device
     if let Some((idx, d)) = st.editor.as_mut() {
         let mut done = None;
         let mut open = true;
@@ -602,6 +850,7 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
                         if ui.selectable_label(d.controller == *c, *c).clicked() {
                             d.controller = (*c).into();
                             d.dynamic_power = *c != "GRBL-M3";
+                            crate::devicetypes::apply_type_defaults(d);
                         }
                     }
                 });
@@ -657,7 +906,14 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
                 ui.label(tr("Valore S massimo ($30)"));
                 ui.add(crate::i18n::dv(&mut d.s_max).speed(10.0).range(1.0..=100000.0));
                 ui.end_row();
+                ui.label(tr("Home automatico"));
+                crate::panels::switch(ui, &mut d.auto_home, tr("Esegui Home quando il laser si collega"));
+                ui.end_row();
             });
+            ui.label(egui::RichText::new(tr("Quasi tutti i laser G-code hanno l'origine anteriore sinistra, anche se fanno Home altrove: con l'origine sbagliata il lavoro esce specchiato.")).small().color(crate::theme::p().text_dim));
+            if d.auto_home {
+                ui.label(egui::RichText::new(tr("Attiva Home automatico solo se il laser ha i finecorsa: senza, GRBL risponde error:9.")).small().color(Color32::from_rgb(255, 150, 30)));
+            }
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add_enabled(!d.name.trim().is_empty(), egui::Button::new(tr("OK")).fill(Color32::from_rgb(170, 70, 20)).min_size(vec2(90.0, 26.0))).clicked() {
@@ -698,8 +954,58 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
         }
         keep = false;
     }
+    // closed with no laser at all: the original warns and offers to go back, make a placeholder
+    // profile or leave ("Find My Laser": "you'll see a warning message…")
+    if !keep && app.device_list.devices.is_empty() && st.list.devices.is_empty() {
+        app.no_device_warning = true;
+    }
     if keep {
         app.devices_ui = Some(st);
+    }
+}
+
+/// The warning shown when Periferiche closes with no laser in the list.
+pub fn no_device_window(app: &mut RayEtch, ctx: &egui::Context) {
+    if !app.no_device_warning {
+        return;
+    }
+    let mut choice: Option<u8> = None;
+    theme::centered(ctx, "no_device", egui::Window::new(tr("Nessun dispositivo")).resizable(false).collapsible(false)).show(ctx, |ui| {
+        ui.set_max_width(420.0);
+        ui.label(tr("Per usare RayEtch serve almeno un profilo di dispositivo. Puoi tornare a Periferiche per crearlo, crearne uno di prova da cambiare in seguito, oppure uscire."));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr("Torna a Periferiche")).clicked() {
+                choice = Some(0);
+            }
+            if ui.button(tr("Crea un profilo di prova")).clicked() {
+                choice = Some(1);
+            }
+            if ui.button(tr("Esci")).clicked() {
+                choice = Some(2);
+            }
+        });
+    });
+    match choice {
+        Some(0) => {
+            app.no_device_warning = false;
+            app.open_devices();
+        }
+        Some(1) => {
+            app.no_device_warning = false;
+            let mut d = Device::default();
+            d.name = tr("Laser di prova").into();
+            app.device_list.devices.push(d);
+            app.device_list.default = Some(0);
+            app.device_list.save();
+            app.use_device(0);
+            app.status = tr("Creato un profilo di prova: cambialo in Periferiche quando colleghi il laser").into();
+        }
+        Some(2) => {
+            app.no_device_warning = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        _ => {}
     }
 }
 

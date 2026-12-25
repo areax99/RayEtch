@@ -111,8 +111,11 @@ pub fn head_in_design(app: &RayEtch, hp: P2) -> P2 {
         Some(v) if running => v,
         _ => {
             let opts = app.output_opts();
-            let jb = if opts.selected_only { app.doc.bbox_of(&app.selection) } else { app.doc.bbox_all() };
-            let start = if jb.is_valid() { jb.anchor(opts.job_origin) } else { [0.0, 0.0] };
+            let start = if opts.start_from == crate::gcode::StartFrom::AbsoluteCoords {
+                [0.0, 0.0]
+            } else {
+                crate::gcode::job_origin_design(&app.doc, &app.selection, &opts).unwrap_or([0.0, 0.0])
+            };
             (start, opts.start_from, None)
         }
     };

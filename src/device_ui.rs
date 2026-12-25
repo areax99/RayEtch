@@ -191,6 +191,102 @@ fn basic_tab(ui: &mut egui::Ui, d: &mut Device, edit_checklist: &mut bool, sel_r
                 });
             });
         });
+        // the laser's type, and the settings only some types have
+        group(ui, tr("Tipo di laser"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(tr("Controller"));
+                egui::ComboBox::from_id_salt("dev_type").width(240.0).selected_text(d.controller.clone()).show_ui(ui, |ui| {
+                    for c in crate::devices::CONTROLLERS.iter().chain(std::iter::once(&crate::devices::NO_MACHINE)) {
+                        if ui.selectable_label(d.controller == *c, *c).clicked() {
+                            d.controller = (*c).into();
+                            d.dynamic_power = *c != "GRBL-M3";
+                            crate::devicetypes::apply_type_defaults(d);
+                        }
+                    }
+                });
+            });
+            use crate::devicetypes::Kind;
+            match crate::devicetypes::kind(d) {
+                Kind::Marlin => {
+                    ui.label(egui::RichText::new(tr("Marlin: righe inviate una alla volta, potenza nella riga (M3 I, S fino a 255), posizione con M114, fine lavoro con M400. Serve Marlin 2.1 con LASER_FEATURE e LASER_POWER_INLINE.")).small().color(crate::theme::p().text_dim));
+                }
+                Kind::Custom => {
+                    let c = &mut d.custom_gcode;
+                    egui::Grid::new("dev_custom").num_columns(2).spacing(vec2(10.0, 5.0)).show(ui, |ui| {
+                        ui.label(tr("Intestazione"));
+                        ui.add(egui::TextEdit::multiline(&mut c.header).desired_rows(3).desired_width(300.0).font(egui::TextStyle::Monospace));
+                        ui.end_row();
+                        ui.label(tr("Fine lavoro"));
+                        ui.add(egui::TextEdit::multiline(&mut c.footer).desired_rows(3).desired_width(300.0).font(egui::TextStyle::Monospace));
+                        ui.end_row();
+                        ui.label(tr("Laser acceso"));
+                        ui.add(egui::TextEdit::singleline(&mut c.laser_on).desired_width(120.0).font(egui::TextStyle::Monospace));
+                        ui.end_row();
+                        ui.label(tr("Laser spento"));
+                        ui.add(egui::TextEdit::singleline(&mut c.laser_off).desired_width(120.0).font(egui::TextStyle::Monospace));
+                        ui.end_row();
+                        ui.label(tr("Invio"));
+                        switch(ui, &mut c.ping_pong, tr("Una riga alla volta, aspettando «ok» (spento: a buffer, come GRBL)"));
+                        ui.end_row();
+                    });
+                }
+                Kind::Ruida => {
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Indirizzo IP"));
+                        ui.add(egui::TextEdit::singleline(&mut d.ruida.ip).hint_text("192.168.1.100").desired_width(160.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Chiave di codifica"));
+                        let mut m = d.ruida.magic as u32;
+                        if ui.add(egui::DragValue::new(&mut m).range(0..=255).hexadecimal(2, false, true)).changed() {
+                            d.ruida.magic = m as u8;
+                        }
+                        ui.label(egui::RichText::new(tr("0x88 su quasi tutti i modelli")).small().color(crate::theme::p().text_dim));
+                    });
+                    ui.label(egui::RichText::new(tr("Avvia invia il lavoro in rete (UDP 50200); Salva crea il file .rd da caricare sul pannello con la chiavetta USB. Non ancora provato su un controller vero.")).small().color(Color32::from_rgb(255, 150, 30)));
+                }
+                Kind::Galvo => {
+                    let g = &mut d.galvo;
+                    let mut lens_changed = false;
+                    egui::Grid::new("dev_galvo").num_columns(2).spacing(vec2(10.0, 5.0)).show(ui, |ui| {
+                        ui.label(tr("Campo della lente (mm)"));
+                        lens_changed = ui.add(dv(&mut g.lens_mm).speed(1.0).range(10.0..=600.0)).changed();
+                        ui.end_row();
+                        ui.label(tr("Frequenza (kHz)"));
+                        ui.add(dv(&mut g.freq_khz).speed(1.0).range(1.0..=4000.0));
+                        ui.end_row();
+                        ui.label(tr("Velocità di salto (mm/s)"));
+                        ui.add(dv(&mut g.jump_speed).speed(10.0).range(10.0..=20000.0));
+                        ui.end_row();
+                        ui.label(tr("Ritardo accensione / spegnimento (µs)"));
+                        ui.horizontal(|ui| {
+                            ui.add(dv(&mut g.laser_on_delay).speed(1.0).range(0.0..=5000.0));
+                            ui.add(dv(&mut g.laser_off_delay).speed(1.0).range(0.0..=5000.0));
+                        });
+                        ui.end_row();
+                        ui.label(tr("Ritardo salto / angolo (µs)"));
+                        ui.horizontal(|ui| {
+                            ui.add(dv(&mut g.jump_delay).speed(1.0).range(0.0..=50000.0));
+                            ui.add(dv(&mut g.polygon_delay).speed(1.0).range(0.0..=50000.0));
+                        });
+                        ui.end_row();
+                        ui.label(tr("Specchia"));
+                        ui.horizontal(|ui| {
+                            switch(ui, &mut g.flip_x, "X");
+                            switch(ui, &mut g.flip_y, "Y");
+                        });
+                        ui.end_row();
+                    });
+                    switch(ui, &mut d.frame_before_start, tr("Inquadra prima di avviare (Avvia apre l'inquadratura dal vivo)"));
+                    if lens_changed {
+                        d.width = d.galvo.lens_mm;
+                        d.height = d.galvo.lens_mm;
+                    }
+                    ui.label(egui::RichText::new(tr("Scheda JCZ via USB (9588:9899), senza file di correzione della lente. Non ancora provato su un laser vero.")).small().color(Color32::from_rgb(255, 150, 30)));
+                }
+                _ => {}
+            }
+        });
         // RayEtch's own settings for GRBL controllers
         group(ui, tr("Controller GRBL"), |ui| {
             egui::Grid::new("dev_grbl").num_columns(2).spacing(vec2(10.0, 5.0)).show(ui, |ui| {
@@ -214,6 +310,9 @@ fn basic_tab(ui: &mut egui::Ui, d: &mut Device, edit_checklist: &mut bool, sel_r
                 ui.end_row();
                 ui.label(tr("Inquadra con laser acceso"));
                 switch(ui, &mut d.laser_frame, tr("Raggio continuo all'1%"));
+                ui.end_row();
+                ui.label(tr("Inquadra continuamente"));
+                switch(ui, &mut d.frame_continuous, tr("Ripete l'inquadratura finché premi OK"));
                 ui.end_row();
                 ui.label(tr("Baud"));
                 egui::ComboBox::from_id_salt("baud").selected_text(d.baud.to_string()).show_ui(ui, |ui| {

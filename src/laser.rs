@@ -15,6 +15,30 @@ pub enum Cmd {
     /// Single realtime byte: '?', '!', '~', 0x18
     Realtime(u8),
     StopJob,
+    /// How the controller is talked to (set before connecting)
+    Protocol(Proto),
+}
+
+/// GRBL streams buffered with realtime commands; Marlin and a ping-pong custom G-code take one
+/// line at a time and have no realtime bytes (Protocol_Marlin, the person 25 December 2026).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proto {
+    Grbl,
+    /// one line, wait for "ok"; position with M114; the end waits for M400
+    Marlin,
+    /// one line, wait for "ok"; nothing else assumed
+    PingPong,
+}
+
+/// Marlin's position query, and how often it is asked while connected.
+pub const MARLIN_POS_CMD: &str = "M114";
+pub const MARLIN_POS_EVERY_MS: u64 = 1000;
+
+/// "X:10.00 Y:20.00 Z:0.00 E:0.00 Count X:…" → (x, y, z).
+pub fn parse_m114(line: &str) -> Option<([f64; 2], Option<f64>)> {
+    let head = line.split("Count").next()?;
+    let get = |k: &str| head.split_whitespace().find_map(|t| t.strip_prefix(k)).and_then(|v| v.parse::<f64>().ok());
+    Some(([get("X:")?, get("Y:")?], get("Z:")))
 }
 
 pub enum Ev {
@@ -306,6 +330,11 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     // the last status passed on to the window, so an unchanged one isn't sent again
     let mut last_report: Option<(String, Option<[f64; 2]>, Option<[f64; 2]>, Option<f64>)> = None;
     let mut wco_z = 0.0f64;
+    let mut proto = Proto::Grbl;
+    // Marlin / ping-pong: Pausa stops sending lines (there is no feed hold)
+    let mut soft_paused = false;
+    // Marlin: the job's last line is answered and M400 (wait for the moves) has been queued
+    let mut m400_sent = false;
     // after a stop's reset, nothing is sent until GRBL greets or this time passes
     let mut resetting_until: Option<Instant> = None;
     let emit = |ev: Ev, tx: &Sender<Ev>| {
@@ -344,6 +373,10 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             // GRBL answers the blank line with "ok"s of its own: nothing goes out
                             // until they are in, so they aren't counted against a sent line
                             resetting_until = Some(Instant::now() + Duration::from_millis(CONNECT_SETTLE_MS));
+                            soft_paused = false;
+                            if proto == Proto::Marlin {
+                                queue.push_back("M115".into());
+                            }
                             emit(Ev::Connected(name), &tx);
                         }
                         Err(e) => {
@@ -403,10 +436,29 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         }
                     }
                 }
+                Cmd::Protocol(pr) => proto = pr,
+                Cmd::Realtime(b) if proto != Proto::Grbl => match b {
+                    b'!' => soft_paused = true,
+                    b'~' => soft_paused = false,
+                    _ => {}
+                },
                 Cmd::Realtime(b) => {
                     if let Some(p) = port.as_mut() {
                         let _ = write_retry(p, &[b]);
                     }
+                }
+                Cmd::StopJob if proto != Proto::Grbl => {
+                    queue.clear();
+                    in_job = false;
+                    draining = None;
+                    soft_paused = false;
+                    in_flight.clear();
+                    if let Some(p) = port.as_mut() {
+                        // Marlin: M410 drops the moves already planned; then the beam off
+                        let stop: &[u8] = if proto == Proto::Marlin { b"M410\nM5\n" } else { b"M5\n" };
+                        let _ = write_retry(p, stop);
+                    }
+                    emit(Ev::JobFailed(tr("Lavoro fermato.").into()), &tx);
                 }
                 Cmd::StopJob => {
                     queue.clear();
@@ -465,6 +517,22 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                     let line = buf[..i].trim().to_string();
                     buf.drain(..=i);
                     if line.is_empty() {
+                        continue;
+                    }
+                    // Marlin's position report (M114)
+                    if proto == Proto::Marlin && line.starts_with("X:") {
+                        if let Some((pos, z)) = parse_m114(&line) {
+                            let state = if in_job { if soft_paused { "Hold" } else { "Run" } } else { "Idle" }.to_string();
+                            let now = (state.clone(), Some(pos), Some(pos), z);
+                            if last_report.as_ref() != Some(&now) {
+                                last_report = Some(now);
+                                emit(Ev::Status { state, pos: Some(pos), work: Some(pos), z }, &tx);
+                            }
+                        }
+                        continue;
+                    }
+                    // Marlin's "busy: processing", temperatures and echoes are not answers
+                    if proto != Proto::Grbl && (line.starts_with("echo:busy") || line.starts_with("busy:")) {
                         continue;
                     }
                     if line.starts_with('<') {
@@ -551,13 +619,20 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                     if line.starts_with("ALARM") || line.contains("'$X' to unlock") || line.contains("$X to unlock") {
                         alarm = true;
                     }
-                    let answered = if line == "ok" || line.starts_with("error") { in_flight.pop_front() } else { None };
+                    // Marlin answers "ok" (sometimes with more after it) and "Error:…"
+                    let is_ok = line == "ok" || (proto != Proto::Grbl && line.starts_with("ok"));
+                    let is_err = line.starts_with("error") || (proto != Proto::Grbl && line.starts_with("Error"));
+                    let answered = if is_ok || is_err { in_flight.pop_front() } else { None };
+                    // the M114 asked by the worker itself is not shown
+                    if answered.as_ref().is_some_and(|s| s.n == 0 && s.text == MARLIN_POS_CMD) && is_ok {
+                        continue;
+                    }
                     if let Some(s) = &answered {
                         if in_job && s.n > 0 {
                             job_acked = s.n;
                         }
                     }
-                    if line.starts_with("error") {
+                    if is_err {
                         // said with what it means and the line it answers ("On or near line %1:"
                         // in the original's CheckIncomingStreamResults 0x100609078)
                         let what = code_of(&line).map(error_text).unwrap_or("");
@@ -590,7 +665,7 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         }
                         continue;
                     }
-                    if line != "ok" || !in_job {
+                    if !is_ok || !in_job {
                         emit(Ev::Received(line), &tx);
                     }
                 }
@@ -612,6 +687,9 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
         // buffered: as many lines as fit in GRBL's receive buffer, so its planner never runs dry
         let mut batch = String::new();
         while let Some(line) = queue.front() {
+            if proto != Proto::Grbl && (soft_paused || !in_flight.is_empty()) {
+                break;
+            }
             if !can_send(line, &in_flight, rx_buffer) {
                 break;
             }
@@ -639,14 +717,39 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                 emit(Ev::Progress(done, job_total), &tx);
             }
         }
-        // every line has gone out and been answered: wait for the head to stop (Idle)
-        if in_job && queue.is_empty() && in_flight.is_empty() && draining.is_none() {
-            draining = Some(Instant::now());
-        }
-        let every = if draining.is_some() { DRAIN_POLL_MS } else { 300 };
-        if last_status.elapsed() > Duration::from_millis(every) {
-            last_status = Instant::now();
-            let _ = write_retry(p, b"?");
+        // Marlin / ping-pong: the end is the last answer (after M400 for Marlin, which answers
+        // once the moves are done); there is no status to wait for
+        if proto != Proto::Grbl {
+            if in_job && queue.is_empty() && in_flight.is_empty() {
+                if proto == Proto::Marlin && !m400_sent {
+                    queue.push_back("M400".into());
+                    m400_sent = true;
+                } else {
+                    in_job = false;
+                    m400_sent = false;
+                    emit(Ev::JobDone(job_errors), &tx);
+                }
+            }
+            if !in_job {
+                m400_sent = false;
+            }
+            // the position now and then, when nothing waits for an answer
+            if proto == Proto::Marlin && in_flight.is_empty() && last_status.elapsed() > Duration::from_millis(MARLIN_POS_EVERY_MS) {
+                last_status = Instant::now();
+                if write_retry(p, format!("{MARLIN_POS_CMD}\n").as_bytes()).is_ok() {
+                    in_flight.push_back(Sent { bytes: MARLIN_POS_CMD.len() + 1, sys: false, n: 0, text: MARLIN_POS_CMD.into() });
+                }
+            }
+        } else {
+            // every line has gone out and been answered: wait for the head to stop (Idle)
+            if in_job && queue.is_empty() && in_flight.is_empty() && draining.is_none() {
+                draining = Some(Instant::now());
+            }
+            let every = if draining.is_some() { DRAIN_POLL_MS } else { 300 };
+            if last_status.elapsed() > Duration::from_millis(every) {
+                last_status = Instant::now();
+                let _ = write_retry(p, b"?");
+            }
         }
         // a laser that answered before and has gone quiet (not even the status) is said once
         if heard && !silent_warned && last_rx.elapsed() > Duration::from_secs(SILENT_WARN_SECS) {
@@ -712,6 +815,12 @@ mod tests {
         // Bf says 10 of 15 free: 5 waiting
         assert_eq!(lines_done(100, Some(10), 15), 95);
         assert_eq!(lines_done(3, None, 15), 0);
+    }
+
+    #[test]
+    fn marlin_position_is_read() {
+        assert_eq!(parse_m114("X:10.00 Y:20.50 Z:0.00 E:0.00 Count X:800 Y:1640 Z:0"), Some(([10.0, 20.5], Some(0.0))));
+        assert_eq!(parse_m114("ok"), None);
     }
 
     #[test]
