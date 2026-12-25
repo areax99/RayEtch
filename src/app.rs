@@ -108,6 +108,9 @@ pub use crate::preview::Preview;
 
 /// "Dimensione del font" (Impostazioni > Schermo): text scale for each slider step.
 pub const FONT_SCALES: [f32; 5] = [1.0, 1.1, 1.2, 1.35, 1.5];
+/// Size of window titles (egui's Heading), points: the body text's size plus a little, so title
+/// bars are as low as the original's (RayEtch's own value).
+pub const WINDOW_TITLE_SIZE: f32 = 14.0;
 /// egui's own fade time, back when "Riduci il movimento" is off.
 pub const DEFAULT_ANIMATION_S: f32 = 1.0 / 12.0;
 /// Smallest screen (points) the main window fits on comfortably (estimated from its panels).
@@ -230,6 +233,8 @@ pub struct RayEtch {
     pub slot_dialog: Option<crate::toolsmenu::SlotDialog>,
     /// Ridimensiona le fessure: the side under the pointer (its ends, length, pointer position),
     /// drawn over the shapes
+    /// Where the drawing area is on screen (the canvas sets it each frame)
+    pub canvas_rect: Option<eframe::egui::Rect>,
     pub slot_hover: Option<(crate::model::P2, crate::model::P2, f64, eframe::egui::Pos2)>,
     /// the Ridimensiona le fessure numbers last used, for the next time it opens
     pub slot_last: crate::toolsmenu::SlotDialog,
@@ -290,6 +295,10 @@ pub struct RayEtch {
     pub jog_speed: f64,
     /// Sposta panel (the person's picture 71): Z jog, the typed target, saved positions
     pub head_z: Option<f64>,
+    /// The job last sent: where its origin is in the design, how it starts, and the head's
+    /// reported position when it was sent (for Posizione corrente), so the head marker can be
+    /// drawn where the head really is on the design
+    pub job_view: Option<(P2, crate::gcode::StartFrom, Option<P2>)>,
     pub jog_z_dist: f64,
     pub jog_z_speed: f64,
     pub goto_pos: [f64; 2],
@@ -772,6 +781,7 @@ impl RayEtch {
             tangent: Default::default(),
             slot_dialog: None,
             slot_hover: None,
+            canvas_rect: None,
             slot_last: Default::default(),
             two_point: Default::default(),
             arrange_dialog: None,
@@ -813,6 +823,7 @@ impl RayEtch {
             jog_dist: 10.0,
             jog_speed: 3000.0,
             head_z: None,
+            job_view: None,
             jog_z_dist: 10.0,
             jog_z_speed: 600.0,
             goto_pos: [0.0, 0.0],
@@ -1507,6 +1518,7 @@ impl RayEtch {
         let sim = crate::gcode::Job::sim_for(&self.doc);
         let line_secs = crate::gcode::line_seconds(&lines, &sim);
         self.laser.send(Cmd::Lines(lines, true));
+        self.job_view = Some((job.start, self.output_opts().start_from, self.head_pos));
         self.job_progress = Some((0, 1));
         self.job_timer = Some(JobTimer::new(job.estimate_seconds_sim(&sim), &line_secs));
         self.paused = false;
@@ -2292,6 +2304,9 @@ impl RayEtch {
             st.animation_time = if reduce { 0.0 } else { DEFAULT_ANIMATION_S };
             // "Dimensione del font"
             for (k, size) in base {
+                // window titles are egui's Heading: 18 by default made every title bar tall
+                // next to the rest of the interface (the person, 25 December 2026)
+                let size = if *k == egui::TextStyle::Heading { WINDOW_TITLE_SIZE } else { *size };
                 if let Some(f) = st.text_styles.get_mut(k) {
                     f.size = size * scale;
                 }

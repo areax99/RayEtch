@@ -396,7 +396,7 @@ impl RayEtch {
         let sel = self.selection.clone();
         let mut n = 0;
         for s in self.doc.shapes.iter_mut().filter(|s| sel.contains(&s.id) && slot_unsupported(s).is_none()) {
-            let mut paths = s.world_paths();
+            let mut paths = slot_paths(s);
             let mut changed = false;
             for k in 0..paths.len() {
                 if let Some(e) = slot_edit(&paths, k, d) {
@@ -625,6 +625,64 @@ pub struct SlotEdit {
 ///   "Larghezza della fessura" moves a notch's sides apart (or together), about its middle;
 ///   "Profondità della fessura" moves its bottom so the sides are the new length; "Altezza
 ///   linguetta" moves a tab's top the same way.
+/// How square a corner must be to count (|cos| of the angle; 0.01 ≈ 0.6°) and how parallel the
+/// two sides of a joint (cos ≥ 0.995 ≈ 5.7°): drawings from other programs are rarely exact
+/// (RayEtch's own; it was 0.06° and 2.6°).
+pub const SQUARE_TOL: f64 = 0.01;
+pub const PARALLEL_TOL: f64 = 0.995;
+/// Points closer than this to the line through their neighbours are dropped before joints are
+/// looked for, mm.
+pub const COLLINEAR_TOL: f64 = 0.005;
+
+/// An outline without repeated points and without points in the middle of a straight side: a
+/// drawing from another program often splits a side in two or more pieces (or keeps it as a
+/// flattened curve), and a joint's side then wasn't one edge, so the joint wasn't found (the
+/// person's tree, 25 December 2026: its tab under the trunk).
+pub fn clean_ring(p: &Polyline) -> Polyline {
+    let mut pts: Vec<P2> = Vec::with_capacity(p.pts.len());
+    for q in &p.pts {
+        if pts.last().is_none_or(|l: &P2| (l[0] - q[0]).hypot(l[1] - q[1]) > 1e-6) {
+            pts.push(*q);
+        }
+    }
+    if p.closed && pts.len() > 1 && (pts[0][0] - pts[pts.len() - 1][0]).hypot(pts[0][1] - pts[pts.len() - 1][1]) <= 1e-6 {
+        pts.pop();
+    }
+    if !p.closed || pts.len() < 4 {
+        return Polyline { pts, closed: p.closed };
+    }
+    loop {
+        let n = pts.len();
+        if n <= 3 {
+            break;
+        }
+        let mut removed = false;
+        let mut i = 0;
+        while i < pts.len() && pts.len() > 3 {
+            let n = pts.len();
+            let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            let (vx, vy) = (c[0] - a[0], c[1] - a[1]);
+            let l2 = vx * vx + vy * vy;
+            let t = if l2 > 0.0 { ((b[0] - a[0]) * vx + (b[1] - a[1]) * vy) / l2 } else { -1.0 };
+            if (0.0..=1.0).contains(&t) && crate::model::dist_seg(b, a, c) <= COLLINEAR_TOL {
+                pts.remove(i);
+                removed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if !removed {
+            break;
+        }
+    }
+    Polyline { pts, closed: true }
+}
+
+/// A shape's outlines in page coordinates, cleaned for finding joints.
+pub fn slot_paths(s: &Shape) -> Vec<Polyline> {
+    s.world_paths().iter().map(clean_ring).collect()
+}
+
 pub fn slot_edit(paths: &[Polyline], k: usize, d: &SlotDialog) -> Option<SlotEdit> {
     let p = &paths[k];
     let n = p.pts.len();
@@ -657,8 +715,8 @@ pub fn slot_edit(paths: &[Polyline], k: usize, d: &SlotDialog) -> Option<SlotEdi
         if la < 1e-9 || lb < 1e-9 || lc < 1e-9 {
             continue;
         }
-        let square = |u: P2, v: P2, lu: f64, lv: f64| dot(u, v).abs() <= 1e-3 * lu * lv;
-        if !square(a, b, la, lb) || !square(b, c, lb, lc) || dot(a, c) > -0.999 * la * lc {
+        let square = |u: P2, v: P2, lu: f64, lv: f64| dot(u, v).abs() <= SQUARE_TOL * lu * lv;
+        if !square(a, b, la, lb) || !square(b, c, lb, lc) || dot(a, c) > -PARALLEL_TOL * la * lc {
             continue;
         }
         // material on the left (orient > 0 after the flip): both turns right = a notch into it,
@@ -726,7 +784,7 @@ fn resized_slot(p: &Polyline, width: f64, new_width: f64, tol: f64) -> Option<Ve
     }
     let e: Vec<P2> = (0..4).map(|i| [p.pts[(i + 1) % 4][0] - p.pts[i][0], p.pts[(i + 1) % 4][1] - p.pts[i][1]]).collect();
     let len = |v: P2| v[0].hypot(v[1]);
-    let square = (0..4).all(|i| (e[i][0] * e[(i + 1) % 4][0] + e[i][1] * e[(i + 1) % 4][1]).abs() <= 1e-3 * len(e[i]) * len(e[(i + 1) % 4]));
+    let square = (0..4).all(|i| (e[i][0] * e[(i + 1) % 4][0] + e[i][1] * e[(i + 1) % 4][1]).abs() <= SQUARE_TOL * len(e[i]) * len(e[(i + 1) % 4]));
     if !square {
         return None;
     }
@@ -752,7 +810,7 @@ fn slot_preview(app: &RayEtch, d: &SlotDialog) -> (Vec<(Vec<[P2; 2]>, Vec<P2>)>,
     let mut out = Vec::new();
     let mut count = 0;
     for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
-        let paths = s.world_paths();
+        let paths = slot_paths(s);
         for k in 0..paths.len() {
             if let Some(e) = slot_edit(&paths, k, d) {
                 count += e.count;
@@ -777,7 +835,7 @@ pub fn slot_candidates(paths: &[Polyline], k: usize, adjust: SlotAdjust) -> Vec<
     let len = |v: P2| v[0].hypot(v[1]);
     let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
     let cross = |a: P2, b: P2| a[0] * b[1] - a[1] * b[0];
-    let square = |u: P2, v: P2| dot(u, v).abs() <= 1e-3 * len(u) * len(v);
+    let square = |u: P2, v: P2| dot(u, v).abs() <= SQUARE_TOL * len(u) * len(v);
     if n == 4 {
         if adjust == SlotAdjust::Width {
             let e: Vec<P2> = (0..4).map(|i| sub(pts[i], pts[(i + 1) % 4])).collect();
@@ -795,7 +853,7 @@ pub fn slot_candidates(paths: &[Polyline], k: usize, adjust: SlotAdjust) -> Vec<
     for i in 0..n {
         let (a, b, c) = (e(i), e(i + 1), e(i + 2));
         let (la, lb, lc) = (len(a), len(b), len(c));
-        if la < 1e-9 || lb < 1e-9 || lc < 1e-9 || !square(a, b) || !square(b, c) || dot(a, c) > -0.999 * la * lc {
+        if la < 1e-9 || lb < 1e-9 || lc < 1e-9 || !square(a, b) || !square(b, c) || dot(a, c) > -PARALLEL_TOL * la * lc {
             continue;
         }
         let (t1, t2) = (cross(a, b) * orient, cross(b, c) * orient);
@@ -867,7 +925,7 @@ pub fn slot_reason(app: &RayEtch, d: &SlotDialog) -> String {
     }
     let mut sizes: Vec<f64> = Vec::new();
     for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
-        let paths = s.world_paths();
+        let paths = slot_paths(s);
         for k in 0..paths.len() {
             sizes.extend(slot_candidates(&paths, k, d.adjust).into_iter().map(|c| c.0));
         }
@@ -950,7 +1008,7 @@ pub fn draw_slot_preview(app: &RayEtch, painter: &egui::Painter, xf: &Xf) {
     if found == 0 {
         let other = Color32::from_rgb(255, 150, 30);
         for s in app.doc.shapes.iter().filter(|s| app.selection.contains(&s.id) && slot_unsupported(s).is_none()) {
-            let paths = s.world_paths();
+            let paths = slot_paths(s);
             for k in 0..paths.len() {
                 for (_, edges) in slot_candidates(&paths, k, d.adjust) {
                     for [a, b] in edges {
@@ -976,7 +1034,15 @@ pub fn slot_window(app: &mut RayEtch, ctx: &egui::Context) {
     // Some(true) OK, Some(false) Annulla; `apply` = Applica (the window stays)
     let mut act: Option<bool> = None;
     let mut apply = false;
-    crate::theme::centered(ctx, "slots", egui::Window::new(tr("Ridimensiona le fessure")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
+    // laid out like the original's (reference picture 60), placed at the top right of the
+    // drawing area so it covers the middle of the drawing less (the person, 25 December 2026)
+    let area = app.canvas_rect;
+    let win = egui::Window::new(tr("Ridimensiona le fessure")).id(egui::Id::unique("slots_window")).open(&mut open).resizable(false).collapsible(false);
+    let win = match area {
+        Some(r) => win.pivot(egui::Align2::RIGHT_TOP).default_pos(egui::pos2(r.max.x - 12.0, r.min.y + 12.0)),
+        None => win,
+    };
+    win.show(ctx, |ui| {
         egui::Grid::new("slots").num_columns(2).spacing(egui::vec2(10.0, 6.0)).show(ui, |ui| {
             let row = |ui: &mut egui::Ui, label: &str, v: &mut f64, max: f64| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(label));
@@ -1040,6 +1106,23 @@ pub fn slot_window(app: &mut RayEtch, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tab under a curved outline whose straight sides come split in several points (as from
+    /// another program): it is found once the outline is cleaned (the person's tree).
+    #[test]
+    fn tab_with_split_sides_is_found() {
+        // bottom edge from right to left with a 5.8 mm tab hanging down between x 40 and 90,
+        // each side in three pieces; the top is an arc of many points
+        let mut pts: Vec<P2> = vec![[130.0, 0.0], [110.0, 0.0], [90.0, 0.0], [90.0, -2.0], [90.0, -4.0], [90.0, -5.8], [70.0, -5.8], [55.0, -5.8], [40.0, -5.8], [40.0, -3.0], [40.0, 0.0], [20.0, 0.0], [0.0, 0.0]];
+        for k in 0..=36 {
+            let a = (180.0 - k as f64 * 5.0).to_radians();
+            pts.push([65.0 + 65.0 * a.cos(), 80.0 * a.sin()]);
+        }
+        let ring = clean_ring(&Polyline { pts, closed: true });
+        let d = SlotDialog { old: 5.8, new: 3.2, tol: 0.1, adjust: SlotAdjust::TabHeight };
+        let e = slot_edit(&[ring], 0, &d).expect("the tab should be found");
+        assert_eq!(e.count, 1);
+    }
 
     /// A panel with a 4 mm notch and a 4 mm tab on its top edge, cut for 4 mm material, set for
     /// 5 mm: each of picture 60's choices changes only its own part.

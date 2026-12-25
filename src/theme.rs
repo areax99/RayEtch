@@ -233,7 +233,8 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);
         s.spacing.button_padding = egui::vec2(8.0, 4.0);
         s.spacing.interact_size.y = 22.0;
-        s.spacing.window_margin = egui::Margin::same(12);
+        // a lower top margin keeps window title bars low (the person, 25 December 2026)
+        s.spacing.window_margin = egui::Margin { left: 12, right: 12, top: 8, bottom: 8 };
         s.spacing.menu_margin = egui::Margin::same(6);
         s.spacing.indent = 16.0;
     });

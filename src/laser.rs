@@ -80,6 +80,23 @@ pub const CONNECT_SETTLE_MS: u64 = 250;
 /// report asked before the last line was planned isn't taken for the end).
 pub const DRAIN_POLL_MS: u64 = 150;
 pub const DRAIN_MIN_MS: u64 = 250;
+/// Moves GRBL keeps in its planner beyond the line it runs (GRBL 1.1 BLOCK_BUFFER_SIZE 16, one
+/// kept free), when the controller doesn't report "Bf:" in its status.
+pub const PLANNER_BLOCKS: usize = 15;
+/// The job's progress is sent to the window at most this often.
+pub const PROGRESS_EVERY_MS: u64 = 200;
+
+/// Lines of the job the head has really done: those GRBL has taken (answered "ok") less those
+/// still waiting in its planner. Counting lines sent put the remaining time ahead of the head
+/// by as much as the planner holds, minutes on a slow cut (the person, 25 December 2026).
+pub fn lines_done(acked: usize, planner_free: Option<usize>, planner_total: usize) -> usize {
+    let queued = match planner_free {
+        Some(f) => planner_total.saturating_sub(f),
+        None => planner_total,
+    };
+    acked.saturating_sub(queued)
+}
+
 /// No answer at all (not even to "?") for this long: the console says the laser isn't answering.
 pub const SILENT_WARN_SECS: u64 = 5;
 /// The longest a write to the port may keep retrying (a full USB buffer) before the link is lost.
@@ -266,6 +283,12 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
     let mut in_flight: VecDeque<Sent> = VecDeque::new();
     // lines of this job GRBL refused
     let mut job_errors = 0usize;
+    // the job's last line GRBL took, its planner's free blocks (from "Bf:") and their number
+    let mut job_acked = 0usize;
+    let mut planner_free: Option<usize> = None;
+    let mut planner_total = PLANNER_BLOCKS;
+    let mut last_progress = Instant::now();
+    let mut progress_shown = usize::MAX;
     // every line of the job answered: waiting for GRBL to report Idle (since when)
     let mut draining: Option<Instant> = None;
     // the last time anything came from the port, whether anything ever did, and whether the
@@ -364,6 +387,8 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                             job_total = lines.len();
                             job_sent = 0;
                             job_errors = 0;
+                            job_acked = 0;
+                            progress_shown = usize::MAX;
                             draining = None;
                             // a job started while GRBL is locked in an alarm unlocks it first ($X),
                             // instead of every line being refused with error:9
@@ -461,6 +486,13 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                                 wpos = xy(v);
                                 wz = third(v);
                             } else if let Some(v) = part.strip_prefix("Bf:") {
+                                if let Some(f) = v.split(',').next().and_then(|x| x.trim().parse::<usize>().ok()) {
+                                    planner_free = Some(f);
+                                    // at rest every block is free: that is the planner's size
+                                    if !in_job && in_flight.is_empty() && f > 0 {
+                                        planner_total = f;
+                                    }
+                                }
                                 // "Bf:planner,rx": the free receive bytes; with nothing in flight
                                 // that is the whole buffer (bigger on grblHAL and ESP32 boards)
                                 if let Some(free) = v.split(',').nth(1).and_then(|x| x.trim().parse::<usize>().ok()) {
@@ -520,6 +552,11 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
                         alarm = true;
                     }
                     let answered = if line == "ok" || line.starts_with("error") { in_flight.pop_front() } else { None };
+                    if let Some(s) = &answered {
+                        if in_job && s.n > 0 {
+                            job_acked = s.n;
+                        }
+                    }
                     if line.starts_with("error") {
                         // said with what it means and the line it answers ("On or near line %1:"
                         // in the original's CheckIncomingStreamResults 0x100609078)
@@ -584,9 +621,6 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
             batch.push('\n');
             if in_job {
                 job_sent += 1;
-                if job_sent % 20 == 0 || job_sent == job_total {
-                    emit(Ev::Progress(job_sent, job_total), &tx);
-                }
             } else {
                 emit(Ev::Sent(line), &tx);
             }
@@ -595,6 +629,15 @@ fn worker(rx: Receiver<Cmd>, tx: Sender<Ev>, ctx: eframe::egui::Context) {
             port = None;
             emit(Ev::Disconnected(tr("Collegamento perso").into()), &tx);
             continue;
+        }
+        // how far the head really is, now and then
+        if in_job && last_progress.elapsed() >= Duration::from_millis(PROGRESS_EVERY_MS) {
+            last_progress = Instant::now();
+            let done = lines_done(job_acked, planner_free, planner_total).min(job_total);
+            if done != progress_shown {
+                progress_shown = done;
+                emit(Ev::Progress(done, job_total), &tx);
+            }
         }
         // every line has gone out and been answered: wait for the head to stop (Idle)
         if in_job && queue.is_empty() && in_flight.is_empty() && draining.is_none() {
@@ -660,6 +703,15 @@ mod tests {
         assert!(can_send("$X", &f, RX_BUFFER));
         f.push_back(sent(3, true));
         assert!(!can_send("G0 X0", &f, RX_BUFFER));
+    }
+
+    #[test]
+    fn progress_counts_what_the_head_has_done() {
+        // 100 lines taken, 15 still in the planner (no Bf report): 85 done
+        assert_eq!(lines_done(100, None, PLANNER_BLOCKS), 85);
+        // Bf says 10 of 15 free: 5 waiting
+        assert_eq!(lines_done(100, Some(10), 15), 95);
+        assert_eq!(lines_done(3, None, 15), 0);
     }
 
     #[test]

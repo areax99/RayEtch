@@ -632,6 +632,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let (full, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let area = Rect::from_min_max(full.min + vec2(RULER, RULER), full.max);
+    app.canvas_rect = Some(area);
     if app.view.fit_pending || (app.view.auto_fit && area.size() != app.view.last_area) {
         app.view.last_area = area.size();
         fit_view(app, area);
@@ -1467,7 +1468,7 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
 
     // laser head position
     if let Some(hp) = app.head_pos {
-        let c = xf.to_screen(hp);
+        let c = xf.to_screen(crate::lasertools::head_in_design(app, hp));
         let g = Color32::from_rgb(90, 220, 110);
         painter.circle_stroke(c, 6.0, Stroke::new(1.5, g));
         painter.line_segment([c - vec2(10.0, 0.0), c + vec2(10.0, 0.0)], Stroke::new(1.0, g));

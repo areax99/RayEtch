@@ -750,6 +750,8 @@ pub static ZH: &[(&str, &str)] = &[
     ("- Forme che non sono tracciati o rettangoli (convertile in tracciato)", "- 不是路径或矩形的形状（请转换为路径）"),
     ("- Forme non chiuse", "- 未闭合的形状"),
     ("Nessuna delle forme selezionate può essere controllata: vedi i motivi qui sopra.", "所选形状均无法检查：请参见上方原因。"),
+    ("Vecchio spessore", "旧厚度"),
+    ("Nuovo spessore", "新厚度"),
     ("Lavoro terminato", "作业已完成"),
     ("Duplicato (le copie sono sopra gli originali)", "已重复（副本位于原件上方）"),
     ("Seleziona almeno 2 oggetti da raggruppare.", "请至少选择 2 个对象来分组。"),

@@ -99,6 +99,40 @@ impl PrintCut {
 
 /// Machine position → design position (the inverse of the absolute-coordinates output: the same
 /// flips for the origin corner).
+/// Where the head the laser reports is on the design: the G-code's own conversion run backwards
+/// (gcode::to_machine and output_transform). Absolute coordinates undo the origin corner and the
+/// rotary's Y scale; Origine utente adds the job's origin; Posizione corrente adds it to how far
+/// the head has gone since the job started. The marker used to take the reported numbers as they
+/// were, and sat a fixed distance off the outline being cut (the person, 25 December 2026).
+pub fn head_in_design(app: &RayEtch, hp: P2) -> P2 {
+    use crate::gcode::StartFrom;
+    let running = app.job_progress.is_some();
+    let (start, from, at_start) = match app.job_view {
+        Some(v) if running => v,
+        _ => {
+            let opts = app.output_opts();
+            let jb = if opts.selected_only { app.doc.bbox_of(&app.selection) } else { app.doc.bbox_all() };
+            let start = if jb.is_valid() { jb.anchor(opts.job_origin) } else { [0.0, 0.0] };
+            (start, opts.start_from, None)
+        }
+    };
+    let r = &app.doc.device.rotary;
+    let k = if r.enabled { r.y_scale() } else { 1.0 };
+    let unscale = |y: f64, y0: f64| if k.abs() > 1e-12 { y0 + (y - y0) / k } else { y };
+    match from {
+        StartFrom::AbsoluteCoords => {
+            let p = machine_to_design(app, hp);
+            [p[0], unscale(p[1], 0.0)]
+        }
+        StartFrom::UserOrigin => [start[0] + hp[0], unscale(start[1] + hp[1], start[1])],
+        StartFrom::CurrentPosition => match at_start {
+            Some(s0) => [start[0] + hp[0] - s0[0], unscale(start[1] + hp[1] - s0[1], start[1])],
+            // not running: the head is where the job will start
+            None => start,
+        },
+    }
+}
+
 pub fn machine_to_design(app: &RayEtch, m: P2) -> P2 {
     use crate::model::OriginCorner::*;
     let d = &app.doc.device;

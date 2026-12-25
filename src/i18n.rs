@@ -1033,6 +1033,8 @@ static ROWS: &[(&str, [&str; 4])] = &[
     ("- Forme che non sono tracciati o rettangoli (convertile in tracciato)", ["- Shapes that are not paths or rectangles (convert them to a path)", "- Formas que no son trazados ni rectángulos (conviértelas en trazado)", "- Formen, die keine Pfade oder Rechtecke sind (in Pfad umwandeln)", "- Formes qui ne sont ni des tracés ni des rectangles (convertissez-les en tracé)"]),
     ("- Forme non chiuse", ["- Shapes that are not closed", "- Formas no cerradas", "- Nicht geschlossene Formen", "- Formes non fermées"]),
     ("Nessuna delle forme selezionate può essere controllata: vedi i motivi qui sopra.", ["None of the selected shapes can be checked: see the reasons above.", "Ninguna de las formas seleccionadas se puede comprobar: mira los motivos arriba.", "Keine der ausgewählten Formen kann geprüft werden: siehe Gründe oben.", "Aucune des formes sélectionnées ne peut être vérifiée : voir les raisons ci-dessus."]),
+    ("Vecchio spessore", ["Old thickness", "Grosor antiguo", "Alte Stärke", "Ancienne épaisseur"]),
+    ("Nuovo spessore", ["New thickness", "Grosor nuevo", "Neue Stärke", "Nouvelle épaisseur"]),
     ("Lavoro terminato", ["Job finished", "Trabajo terminado", "Auftrag beendet", "Travail terminé"]),
     ("Duplicato (le copie sono sopra gli originali)", ["Duplicated (copies sit on top of the originals)", "Duplicado (las copias están sobre los originales)", "Dupliziert (Kopien liegen über den Originalen)", "Dupliqué (les copies sont sur les originaux)"]),
     ("Seleziona almeno 2 oggetti da raggruppare.", ["Select at least 2 objects to group.", "Selecciona al menos 2 objetos para agrupar.", "Mindestens 2 Objekte zum Gruppieren auswählen.", "Sélectionnez au moins 2 objets à grouper."]),
