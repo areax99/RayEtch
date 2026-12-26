@@ -83,7 +83,7 @@ pub fn rows(has_sel: bool, connected: bool) -> Vec<FileRow> {
     let mac = cfg!(target_os = "macos");
     let (cmd, shift_cmd, alt) = if mac { ("⌘", "⇧⌘", "⌥") } else { ("Ctrl+", "Ctrl+Maiusc+", "Alt+") };
     let k = |a: &str, b: &str| -> &'static str { Box::leak(format!("{a}{b}").into_boxed_str()) };
-    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), keys, on);
+    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), crate::hotkeys::label(id, keys), on);
     vec![
         it("group", tr("Raggruppa"), k(cmd, "G"), has_sel),
         it("ungroup", tr("Separa"), k(cmd, "U"), has_sel),

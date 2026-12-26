@@ -37,16 +37,15 @@ fn docks() -> Vec<(&'static str, &'static str, fn(&mut crate::prefs::Shown) -> &
         ("dock_shape", tr("Proprietà forma"), |s| &mut s.shape, Some(RightTab::Shape)),
         ("dock_vartext", tr("Testo variabile"), |s| &mut s.var_text, Some(RightTab::VarText)),
         ("dock_art", tr("Libreria artistica"), |s| &mut s.art, None),
+        ("dock_camera_pnc", tr("Telecamera Stampa e taglia (Labs)"), |s| &mut s.camera_pnc, Some(RightTab::CameraPnc)),
+        ("dock_cameras", tr("Telecamere/Sovrapposizioni"), |s| &mut s.cameras, Some(RightTab::Cameras)),
+        ("dock_files", tr("Elenco file"), |s| &mut s.files, Some(RightTab::Files)),
+        ("dock_macros", tr("Macro"), |s| &mut s.macros, Some(RightTab::Macros)),
     ]
 }
 
 /// The original's panels RayEtch doesn't have yet: listed greyed out, in the original's order.
-const NOT_YET: [(&str, &str); 4] = [
-    ("dock_camera_pnc", "Telecamera Stampa e taglia (Labs)"),
-    ("dock_cameras", "Telecamere/Sovrapposizioni"),
-    ("dock_files", "Elenco file"),
-    ("dock_macros", "Macro"),
-];
+const NOT_YET: [(&str, &str); 0] = [];
 
 pub fn rows(app: &RayEtch) -> Vec<FileRow> {
     rows_from(&app.prefs, !app.selection.is_empty(), app.can("preview"))
@@ -58,7 +57,7 @@ pub fn rows_from(p: &crate::prefs::Prefs, _has_sel: bool, can_preview: bool) -> 
     let mac = cfg!(target_os = "macos");
     let k = |m: &'static str, o: &'static str| if mac { m } else { o };
     let mut shown = p.shown.clone();
-    let it = |id: &str, label: String, keys: &'static str, on: bool| FileRow::Item(id.into(), label, keys, on);
+    let it = |id: &str, label: String, keys: &'static str, on: bool| FileRow::Item(id.into(), label, crate::hotkeys::label(id, keys), on);
     let mut v = vec![
         it("reset_layout", tr("Reimposta layout predefinito").into(), "", true),
         FileRow::Sep,
@@ -179,9 +178,13 @@ pub fn visible_tabs(app: &RayEtch) -> Vec<RightTab> {
         (RightTab::Laser, s.laser),
         (RightTab::Library, s.library),
         (RightTab::Move, s.move_tab),
-        (RightTab::Console, s.console && !app.prefs.beginner_mode),
+        (RightTab::Console, s.console),
         (RightTab::Shape, s.shape),
         (RightTab::VarText, s.var_text),
+        (RightTab::Cameras, s.cameras),
+        (RightTab::CameraPnc, s.camera_pnc),
+        (RightTab::Files, s.files),
+        (RightTab::Macros, s.macros),
     ]
     .into_iter()
     .filter(|t| t.1)

@@ -152,6 +152,8 @@ pub struct Prefs {
     pub camera_preview_quality: u8,
     pub camera_preview_fps: f64,
     pub camera_default_fps: f64,
+    /// "Immagine di sovrapposizione predefinita": Bianco e nero (off: A colori)
+    pub camera_overlay_bw: bool,
     // --- Estensioni ---
     pub api_network_access: bool,
 }
@@ -236,6 +238,7 @@ impl Default for Prefs {
             camera_preview_quality: 0,
             camera_preview_fps: 2.5,
             camera_default_fps: 1.0,
+            camera_overlay_bw: false,
             api_network_access: false,
         }
     }
@@ -325,6 +328,11 @@ pub struct Shown {
     pub var_text: bool,
     /// "Libreria artistica": the art library panel beside the tools (off at first, as in the original)
     pub art: bool,
+    /// Telecamere/Sovrapposizioni, Telecamera Stampa e taglia, Elenco file, Macro (off at first)
+    pub cameras: bool,
+    pub camera_pnc: bool,
+    pub files: bool,
+    pub macros: bool,
     /// F12 "Attiva/disattiva pannelli laterali"
     pub side_panels: bool,
 }
@@ -350,6 +358,10 @@ impl Default for Shown {
             shape: true,
             var_text: true,
             art: false,
+            cameras: false,
+            camera_pnc: false,
+            files: false,
+            macros: false,
             side_panels: true,
         }
     }

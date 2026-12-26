@@ -521,7 +521,7 @@ enum Anchor {
     Start,
 }
 
-fn add_label(doc: &mut Document, text: &str, height: f64, layer: usize, at: P2, rot: f64) {
+pub fn add_label(doc: &mut Document, text: &str, height: f64, layer: usize, at: P2, rot: f64) {
     add_label_anchored(doc, text, height, layer, at, rot, Anchor::Middle);
 }
 

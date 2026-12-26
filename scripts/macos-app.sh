@@ -82,6 +82,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>RayEtch shows the camera picture under the design, to place jobs on the material.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

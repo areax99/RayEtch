@@ -24,6 +24,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 nusb = "0.1"
 futures-lite = "2"
+nokhwa = { version = "0.10", features = ["input-native", "output-threaded"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

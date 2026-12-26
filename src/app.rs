@@ -74,6 +74,13 @@ pub enum RightTab {
     Shape,
     /// "Testo variabile" (VariableTextWidget): the counter and the CSV merge file
     VarText,
+    /// Telecamere/Sovrapposizioni
+    Cameras,
+    /// Telecamera Stampa e taglia (Labs)
+    CameraPnc,
+    /// Elenco file (LaserFilesWidget)
+    Files,
+    Macros,
 }
 
 pub enum Drag {
@@ -252,7 +259,13 @@ pub struct RayEtch {
     pub pnc: crate::lasertools::PrintCut,
     pub rotary_dialog: Option<crate::lasertools::Rotary>,
     pub taper_dialog: Option<crate::lasertools::TaperDialog>,
-    pub cameras: Option<crate::lasertools::Cameras>,
+    /// Telecamere/Sovrapposizioni and Telecamera Stampa e taglia
+    pub camera: crate::camera::CameraState,
+    pub macros: crate::macros::Macros,
+    /// File › Pacchetti and Carica preferenze di backup windows
+    pub bundles: crate::bundles::BundleUi,
+    /// Elenco file
+    pub files: crate::filelist::FileList,
     /// Strumenti laser › Prova messa a fuoco, Trova centro, Impostazioni macchina
     pub focus_test: Option<crate::lasertest::FocusTest>,
     pub center_finder: Option<crate::machine_tools::CenterFinder>,
@@ -277,6 +290,8 @@ pub struct RayEtch {
     pub right_width: f32,
     /// Set by Finestra > Reimposta disposizione predefinita: next frame forces the default width.
     pub reset_layout: bool,
+    /// the first moments after start were checked for a held Shift
+    pub start_shift_checked: bool,
     pub job_opts: JobOptions,
     pub laser: Laser,
     pub connected: Option<String>,
@@ -598,6 +613,79 @@ impl RayEtch {
             if v.contains("movetab") {
                 app.right_tab = RightTab::Move;
             }
+            // the camera, file list and macro panels (a camera that is set up but never opened,
+            // a made-up overlay, made-up marks and macros)
+            if v.contains("camtab") || v.contains("pnctab") {
+                use crate::camera::*;
+                app.prefs.shown.cameras = true;
+                app.right_tab = RightTab::Cameras;
+                app.camera.device = Some(app.doc.device.name.clone());
+                let (w, h) = (app.doc.device.width, app.doc.device.height);
+                let al = Alignment { img: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], bed: vec![[0.0, h], [w, h], [w, 0.0], [0.0, 0.0]], frame: [640, 480], ..Default::default() };
+                app.camera.confs = vec![CameraConf { id: 1, name: "USB Camera".into(), alignment: Some(al), lens: Some(Lens::default()), ..Default::default() }];
+                app.camera.overlay_on = [true, true];
+                app.camera.opacity = [0.6, 1.0];
+                let mut o = Overlay::new(w, h, 600);
+                for y in 0..o.h {
+                    for x in 0..o.w {
+                        let i = (y * o.w + x) * 4;
+                        let v = (150 + ((x / 40 + y / 40) % 2) * 60) as u8;
+                        o.rgba[i..i + 4].copy_from_slice(&[v, v.saturating_sub(20), v.saturating_sub(50), 255]);
+                    }
+                }
+                app.camera.overlays[0] = Some(o);
+                app.camera.usb = Some(std::sync::Arc::new(std::sync::Mutex::new(Some(vec!["USB Camera".into()]))));
+                if v.contains("camadd") {
+                    app.camera.ui.add = Some(crate::camera_ui::AddWin { step: 0, network: false, conf: CameraConf { name: "Telecamera 2".into(), ..Default::default() }, url: "http://".into() });
+                }
+                if v.contains("camedit") {
+                    app.camera.ui.edit = Some(1);
+                }
+            }
+            if v.contains("pnctab") {
+                app.prefs.shown.camera_pnc = true;
+                app.right_tab = RightTab::CameraPnc;
+                let l = 5;
+                for c in [[30.0, 30.0], [270.0, 30.0], [270.0, 200.0], [30.0, 200.0]] {
+                    let ring = (0..48).map(|k| {
+                        let t = k as f64 / 48.0 * std::f64::consts::TAU;
+                        [c[0] + 2.5 * t.cos(), c[1] + 2.5 * t.sin()]
+                    });
+                    app.doc.add_shape(Shape::new(0, Geometry::Path { subpaths: vec![Polyline { pts: ring.collect(), closed: true }] }, l, 0.0, 0.0));
+                }
+            }
+            if v.contains("filestab") {
+                app.prefs.shown.files = true;
+                app.right_tab = RightTab::Files;
+            }
+            if v.contains("macrotab") {
+                app.prefs.shown.macros = true;
+                app.right_tab = RightTab::Macros;
+                app.macros.list = Some(vec![
+                    crate::macros::Macro { label: "Aria ON".into(), content: "M8".into(), shortcut: "F2".into() },
+                    crate::macros::Macro { label: "Aria OFF".into(), content: "M9".into(), shortcut: String::new() },
+                    crate::macros::Macro { label: "Parcheggio".into(), content: "G0 X0 Y300".into(), shortcut: String::new() },
+                    crate::macros::Macro { label: "Puntatore".into(), content: "M3 S10".into(), shortcut: String::new() },
+                ]);
+                if v.contains("macroedit") {
+                    let m = app.macros.list().get(0).cloned().unwrap_or_default();
+                    app.macros.edit = Some(crate::macros::Edit { index: Some(0), m, recording: false });
+                }
+            }
+            // the hotkey editor, the bundle and backup windows, beginner mode (for testing)
+            if v.contains("hotkeyed") {
+                app.show_shortcuts = true;
+            }
+            if v.contains("bundleexp") {
+                app.export_bundle();
+            }
+            if v.contains("prefsbackups") {
+                app.open_prefs_backups();
+            }
+            if v.contains("beginner") {
+                app.prefs.beginner_mode = true;
+                crate::prefs::set_current(&app.prefs);
+            }
             if v.contains("optimizewin") {
                 let pts: Vec<P2> = (0..360).map(|k| {
                     let a = (k as f64).to_radians();
@@ -823,7 +911,10 @@ impl RayEtch {
             pnc: Default::default(),
             rotary_dialog: None,
             taper_dialog: None,
-            cameras: None,
+            camera: Default::default(),
+            macros: Default::default(),
+            bundles: Default::default(),
+            files: Default::default(),
             focus_test: None,
             center_finder: None,
             machine_settings: None,
@@ -837,6 +928,7 @@ impl RayEtch {
             row_follows: Vec::new(),
             right_tab: RightTab::Laser,
             reset_layout: false,
+            start_shift_checked: false,
             right_width: crate::i18n::load_json::<f32>("panel_width.json").filter(|w| w.is_finite()).unwrap_or(crate::panels::RIGHT_WIDTH_DEFAULT).clamp(crate::panels::RIGHT_WIDTH_MIN, crate::panels::RIGHT_WIDTH_MAX),
             job_opts: JobOptions { start_from: StartFrom::AbsoluteCoords, job_origin: 6, selected_only: false, optimize: true, selection_origin: false },
             laser: Laser::new(cc.egui_ctx.clone()),
@@ -1935,6 +2027,8 @@ impl RayEtch {
                     if l.starts_with('$') {
                         self.machine_setting_received(&l);
                     }
+                    // Elenco file: the listing's lines
+                    self.files_received(&l);
                     let low = l.to_ascii_lowercase();
                     if !self.autocon.verified && (low.contains("grbl") || low.starts_with('<') || low == "ok" || low.contains("marlin") || low.starts_with("ok ")) {
                         self.mark_laser_found();
@@ -2625,6 +2719,10 @@ impl RayEtch {
             t.push_str(&format!(" ({})", self.doc.device.laser1_name.trim()));
         }
         t.push_str(" - RayEtch");
+        // MainWindow::UpdateTitle adds "Beginner Mode" (0x102204bd2)
+        if self.prefs.beginner_mode {
+            t.push_str(&format!(" ({})", tr("Modalità principiante")));
+        }
         if t != self.title_cache {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title_cache = t;
@@ -2879,11 +2977,24 @@ impl eframe::App for RayEtch {
         crate::measure::window(self, &ctx);
         crate::lasertest_ui::windows(self, &ctx);
         self.save_prompt(&ctx);
+        // Shift held while RayEtch opens resets the layout, as the original
+        if !self.start_shift_checked {
+            let (t, shift) = ctx.input(|i| (i.time, i.modifiers.shift));
+            if shift && self.screenshot.is_none() {
+                self.reset_layout = true;
+                self.status = tr("Maiusc all'avvio: layout predefinito ripristinato.").into();
+                self.start_shift_checked = true;
+            } else if t > START_SHIFT_S {
+                self.start_shift_checked = true;
+            }
+        }
         // dropped files
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         for p in dropped {
             if crate::fileicon::is_project(&p) {
                 self.open_path(p, &ctx);
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::bundles::EXT)) {
+                self.open_bundle(&p);
             } else {
                 self.import_path(&p);
             }
@@ -2933,8 +3044,16 @@ impl RayEtch {
         if self.nest_job.is_some() {
             return;
         }
+        // while the hotkey editor waits for a key, the keys are its own
+        if crate::hotkeys::editing() {
+            return;
+        }
         let typing = ctx.egui_wants_keyboard_input();
-        let sc = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        // asked with RayEtch's own key, answered with the person's (Modifica tasti di scelta rapida)
+        let sc = |m: Modifiers, k: Key| match crate::hotkeys::remap(m, k) {
+            Some((m, k)) => ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k))),
+            None => false,
+        };
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         // With the system menu these keys belong to its items (File, Anteprima).
@@ -3248,6 +3367,9 @@ impl RayEtch {
         self.preview = Some(Preview::new(job, None, &self.doc));
     }
 }
+
+/// How long after start a held Shift still resets the layout (s; *estimated*).
+const START_SHIFT_S: f64 = 1.5;
 
 /// The clock of a running job, for the times under the laser buttons.
 pub struct JobTimer {

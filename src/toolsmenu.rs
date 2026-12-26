@@ -77,14 +77,14 @@ pub fn rows(app_tool: Tool, has_sel: bool, image_sel: bool) -> Vec<FileRow> {
     let mac = cfg!(target_os = "macos");
     let (cmd, alt, alt_shift) = if mac { ("⌘", "⌥", "⌥⇧") } else { ("Ctrl+", "Alt+", "Alt+Maiusc+") };
     let k = |a: &str, b: &str| -> &'static str { Box::leak(format!("{a}{b}").into_boxed_str()) };
-    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), keys, on);
+    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), crate::hotkeys::label(id, keys), on);
     let shapes: Vec<FileRow> = crate::app::SHAPE_TOOLS
         .iter()
         .map(|t| {
             let check = if *t == app_tool { "✓ " } else { "    " };
             let keys = match t {
-                Tool::Rect => k(cmd, "R"),
-                Tool::Ellipse => k(cmd, "E"),
+                Tool::Rect => crate::hotkeys::label("tool_rect", k(cmd, "R")),
+                Tool::Ellipse => crate::hotkeys::label("tool_ellipse", k(cmd, "E")),
                 _ => "",
             };
             it(&crate::panels::tool_menu_id(*t), &format!("{check}{}", crate::panels::tool_it(*t)), keys, true)
@@ -92,12 +92,12 @@ pub fn rows(app_tool: Tool, has_sel: bool, image_sel: bool) -> Vec<FileRow> {
         .collect();
     vec![
         it(&crate::panels::tool_menu_id(Tool::Select), tr("Seleziona"), "", true),
-        it(&crate::panels::tool_menu_id(Tool::Line), tr("Disegna linee"), k(cmd, "L"), true),
+        it(&crate::panels::tool_menu_id(Tool::Line), tr("Disegna linee"), crate::hotkeys::label("tool_line", k(cmd, "L")), true),
         Sub(tr("Disegna forma").into(), shapes),
         it("tool_nodes", tr("Modifica nodi"), k(cmd, "<"), true),
-        it(&crate::panels::tool_menu_id(Tool::Trim), tr("Regola forme"), k(cmd, "K"), true),
-        it(&crate::panels::tool_menu_id(Tool::Tabs), tr("Aggiungi linguette"), k(cmd, "⇥"), true),
-        it(&crate::panels::tool_menu_id(Tool::Text), tr("Modifica testo"), k(cmd, "T"), true),
+        it(&crate::panels::tool_menu_id(Tool::Trim), tr("Regola forme"), crate::hotkeys::label("tool_trim", k(cmd, "K")), true),
+        it(&crate::panels::tool_menu_id(Tool::Tabs), tr("Aggiungi linguette"), crate::hotkeys::label("tool_tabs", k(cmd, "⇥")), true),
+        it(&crate::panels::tool_menu_id(Tool::Text), tr("Modifica testo"), crate::hotkeys::label("tool_text", k(cmd, "T")), true),
         it(&crate::panels::tool_menu_id(Tool::Measure), tr("Misura"), k(alt, "M"), true),
         it(&crate::panels::tool_menu_id(Tool::Barcode), tr("Crea codice a barre"), "", true),
         it("offset", tr("Forme offset"), k(alt, "O"), has_sel),

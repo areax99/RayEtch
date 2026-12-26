@@ -191,7 +191,7 @@ fn file_rows(app: &mut RayEtch, ui: &mut egui::Ui, rows: Vec<crate::filemenu::Fi
                 ui.separator();
             }
             FileRow::Item(id, label, keys, on) => {
-                if ui.add_enabled(on, egui::Button::new(label).shortcut_text(keys)).clicked() {
+                if ui.add_enabled(on && app.can(&id), egui::Button::new(label).shortcut_text(keys)).clicked() {
                     ui.close();
                     crate::sysmenu::run(app, &ctx, &id);
                 }
@@ -265,6 +265,13 @@ pub fn edit_menu_rows() -> Vec<EditRow> {
         Sep,
         Item("settings", tr("Impostazioni"), if cfg!(target_os = "macos") { "⌘," } else { "" }),
     ]
+    .into_iter()
+    .map(|r| match r {
+        // the person's keys (Modifica tasti di scelta rapida)
+        Item(id, label, keys) => Item(id, label, crate::hotkeys::label(id, keys)),
+        r => r,
+    })
+    .collect()
 }
 
 /// "Annulla <ultima azione>" as the original shows it; RayEtch names steps by count.
@@ -1334,7 +1341,11 @@ pub fn status_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             // the original's Sposta / Dimensione / Ruota switches: what the mouse may do to a selection
             let before = app.edit_switches;
             // Finestra › Modalità
-            let modes = app.prefs.shown.modes;
+            // "Modalità principiante": the switches are hidden and all on
+            let modes = app.prefs.shown.modes && !app.prefs.beginner_mode;
+            if app.prefs.beginner_mode {
+                app.edit_switches = [true; 3];
+            }
             for (i, l) in [tr("Sposta"), tr("Dimensione"), tr("Ruota")].into_iter().enumerate() {
                 if !modes {
                     break;
@@ -1660,6 +1671,13 @@ fn combine_button_inner(app: &mut RayEtch, ui: &mut egui::Ui) {
     let (mut open, mut hold) = (app.combine_menu_open, app.menu_hold_opened);
     // a click only opens the menu: the operation runs when it is picked there
     multi_button_input(ui, &resp, &mut open, &mut hold);
+    // "Modalità principiante": the button opens the Assistente booleano instead of the menu
+    if open && app.prefs.beginner_mode {
+        app.combine_menu_open = false;
+        app.menu_hold_opened = false;
+        app.open_combine_assistant();
+        return;
+    }
     app.combine_menu_open = open;
     app.menu_hold_opened = hold;
     if !app.combine_menu_open {
@@ -2004,32 +2022,42 @@ fn arrange_toolbar(app: &mut RayEtch, ui: &mut egui::Ui) {
             (3, tr("Allinea in basso")),
             (6, tr("Allinea centri")),
         ];
-        for (how, tip) in aligns {
-            if gated(app, ui, "align_0", |ui| arrange_icon(ui, ArrangeIcon::Align(how), tip)) {
-                app.align(how);
+        if app.prefs.beginner_mode {
+            // "Modalità principiante": one button opens the align window (Align Tools Helper)
+            if gated(app, ui, "align_0", |ui| arrange_icon(ui, ArrangeIcon::Align(0), tr("Strumenti di allineamento: prova ogni allineamento prima di confermarlo"))) {
+                crate::beginner::open_align(app);
+            }
+        } else {
+            for (how, tip) in aligns {
+                if gated(app, ui, "align_0", |ui| arrange_icon(ui, ArrangeIcon::Align(how), tip)) {
+                    app.align(how);
+                }
             }
         }
         ui.add(egui::Separator::default().spacing(4.0));
     }
     if shown.distribute {
-        if gated(app, ui, "dist_h_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, true), tr("Distribuisci spaziatura orizzontale"))) {
-            app.distribute(0, true);
-        }
-        if gated(app, ui, "dist_v_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, true), tr("Distribuisci spaziatura verticale"))) {
-            app.distribute(1, true);
-        }
-        if gated(app, ui, "dist_h_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, false), tr("Distribuisci centri orizzontali"))) {
-            app.distribute(0, false);
-        }
-        if gated(app, ui, "dist_v_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, false), tr("Distribuisci centri verticali"))) {
-            app.distribute(1, false);
-        }
-        ui.add(egui::Separator::default().spacing(4.0));
-        if gated(app, ui, "together_h", |ui| arrange_icon(ui, ArrangeIcon::Together(0), tr("Avvicina orizzontalmente"))) {
-            app.move_together(0);
-        }
-        if gated(app, ui, "together_v", |ui| arrange_icon(ui, ArrangeIcon::Together(1), tr("Avvicina verticalmente"))) {
-            app.move_together(1);
+        // "Modalità principiante": the distribute tools are hidden
+        if !app.prefs.beginner_mode {
+            if gated(app, ui, "dist_h_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, true), tr("Distribuisci spaziatura orizzontale"))) {
+                app.distribute(0, true);
+            }
+            if gated(app, ui, "dist_v_spaced", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, true), tr("Distribuisci spaziatura verticale"))) {
+                app.distribute(1, true);
+            }
+            if gated(app, ui, "dist_h_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(0, false), tr("Distribuisci centri orizzontali"))) {
+                app.distribute(0, false);
+            }
+            if gated(app, ui, "dist_v_centered", |ui| arrange_icon(ui, ArrangeIcon::Distribute(1, false), tr("Distribuisci centri verticali"))) {
+                app.distribute(1, false);
+            }
+            ui.add(egui::Separator::default().spacing(4.0));
+            if gated(app, ui, "together_h", |ui| arrange_icon(ui, ArrangeIcon::Together(0), tr("Avvicina orizzontalmente"))) {
+                app.move_together(0);
+            }
+            if gated(app, ui, "together_v", |ui| arrange_icon(ui, ArrangeIcon::Together(1), tr("Avvicina verticalmente"))) {
+                app.move_together(1);
+            }
         }
         ui.add(egui::Separator::default().spacing(4.0));
         // Shift keeps the proportions (queryKeyboardModifiers & ShiftModifier in 0x100715fac)
@@ -2087,6 +2115,10 @@ pub fn tool_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
                     shapes_button(app, ui);
                     continue;
                 }
+                // "Modalità principiante": no Aggiungi linguette
+                if t == Tool::Tabs && app.prefs.beginner_mode {
+                    continue;
+                }
                 if tool_button(ui, t, app.tool == t).clicked() {
                     app.tool = t;
                     app.line_pts.clear();
@@ -2096,6 +2128,10 @@ pub fn tool_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             if shown.creation {
                 ui.separator();
                 for (t, fillet) in [(Tool::StartPoint, false), (Tool::Fillet, true)] {
+                    // "Modalità principiante": no start point tool
+                    if t == Tool::StartPoint && app.prefs.beginner_mode {
+                        continue;
+                    }
                     let active = app.tool == t;
                     let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
                     let p = ui.painter();
@@ -2209,16 +2245,15 @@ pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
             RightTab::Console => tr("Console"),
             RightTab::Shape => tr("Proprietà forma"),
             RightTab::VarText => tr("Testo variabile"),
+            RightTab::Cameras => tr("Telecamere/Sovrapposizioni"),
+            RightTab::CameraPnc => tr("Telecamera Stampa e taglia (Labs)"),
+            RightTab::Files => tr("Elenco file"),
+            RightTab::Macros => tr("Macro"),
         });
         egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                // "Modalità principiante": the Console tab stays hidden
-                let beginner = app.prefs.beginner_mode;
-                if beginner && app.right_tab == RightTab::Console {
-                    app.right_tab = RightTab::Laser;
-                }
-                for (t, l) in [(RightTab::Laser, tr("Laser")), (RightTab::Library, tr("Libreria dei materiali")), (RightTab::Move, tr("Sposta")), (RightTab::Console, tr("Console")), (RightTab::Shape, tr("Forma")), (RightTab::VarText, tr("Testo variabile"))] {
-                    if (beginner && t == RightTab::Console) || !tabs.contains(&t) {
+            ui.horizontal_wrapped(|ui| {
+                for (t, l) in [(RightTab::Laser, tr("Laser")), (RightTab::Library, tr("Libreria dei materiali")), (RightTab::Move, tr("Sposta")), (RightTab::Console, tr("Console")), (RightTab::Shape, tr("Forma")), (RightTab::VarText, tr("Testo variabile")), (RightTab::Cameras, tr("Telecamere")), (RightTab::CameraPnc, tr("Stampa e taglia")), (RightTab::Files, tr("Elenco file")), (RightTab::Macros, tr("Macro"))] {
+                    if !tabs.contains(&t) {
                         continue;
                     }
                     ui.selectable_value(&mut app.right_tab, t, l);
@@ -2232,6 +2267,10 @@ pub fn right_panel(app: &mut RayEtch, ui: &mut egui::Ui) {
                 RightTab::Console => console_tab(app, ui),
                 RightTab::Shape => shape_tab(app, ui),
                 RightTab::VarText => crate::vartext::panel(app, ui),
+                RightTab::Cameras => crate::camera_ui::panel(app, ui),
+                RightTab::CameraPnc => crate::camera_pnc::panel(app, ui),
+                RightTab::Files => crate::filelist::panel(app, ui),
+                RightTab::Macros => crate::macros::panel(app, ui),
             });
         });
     });
@@ -2507,14 +2546,16 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
             app.frame_outline_job();
         }
     });
+    let beginner = app.prefs.beginner_mode;
     ui.horizontal(|ui| {
-        if always(app, ui, "export_gcode", |ui| big_icon_button(ui, crate::icons::Ic::Save, tr("Salva G-code"), None, w)) {
+        // "Modalità principiante": no Salva / Esegui file macchina
+        if !beginner && always(app, ui, "export_gcode", |ui| big_icon_button(ui, crate::icons::Ic::Save, tr("Salva G-code"), None, w)) {
             app.save_gcode();
         }
-        if always(app, ui, "run_gcode", |ui| big_button(ui, tr("Esegui G-code"), None, w)) {
+        if !beginner && always(app, ui, "run_gcode", |ui| big_button(ui, tr("Esegui G-code"), None, w)) {
             app.run_gcode_file();
         }
-        if always(app, ui, "preview", |ui| big_icon_button(ui, crate::icons::Ic::Monitor, tr("Anteprima"), None, w)) {
+        if always(app, ui, "preview", |ui| big_icon_button(ui, crate::icons::Ic::Monitor, tr("Anteprima"), None, if beginner { 3.0 * w + 8.0 } else { w })) {
             app.open_preview();
         }
     });
@@ -2575,12 +2616,19 @@ fn laser_tab(app: &mut RayEtch, ui: &mut egui::Ui) {
         });
         ui.end_row();
     });
-    switch(ui, &mut app.job_opts.selected_only, tr("Taglia la grafica selezionata"));
+    // "Modalità principiante": Taglia la grafica selezionata (off) and the optimisation are hidden
+    if beginner {
+        app.job_opts.selected_only = false;
+    } else {
+        switch(ui, &mut app.job_opts.selected_only, tr("Taglia la grafica selezionata"));
+    }
     // the original's "Usa origine selezione": the job origin from the selection's box
     ui.add_enabled_ui(app.job_opts.start_from != StartFrom::AbsoluteCoords, |ui| {
         switch(ui, &mut app.job_opts.selection_origin, tr("Usa origine selezione"));
     });
-    switch(ui, &mut app.job_opts.optimize, tr("Ottimizza il percorso (interni prima, percorso più breve)"));
+    if !beginner {
+        switch(ui, &mut app.job_opts.optimize, tr("Ottimizza il percorso (interni prima, percorso più breve)"));
+    }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         let r = ui.add(egui::Button::new(tr("Periferiche")).min_size(vec2(100.0, 26.0))).on_hover_text(tr("Clic destro: ricollega il laser (dopo una disconnessione o un allarme)"));
@@ -3562,7 +3610,7 @@ pub(crate) fn layer_editor(app: &mut RayEtch, ctx: &egui::Context) {
                     }
 
                 });
-                if line {
+                if line && !app.prefs.beginner_mode {
                     ui.add_space(6.0);
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
@@ -3802,12 +3850,20 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     offset_window(app, ctx);
     crate::editops::windows(app, ctx);
     crate::filemenu::notes_window(app, ctx);
-    crate::filemenu::shortcuts_window(app, ctx);
+    crate::hotkeys::window(app, ctx);
+    crate::bundles::windows(app, ctx);
+    crate::beginner::align_window(app, ctx);
     crate::toolsmenu::slot_window(app, ctx);
     crate::organize::windows(app, ctx);
     crate::nesting::windows(app, ctx);
     crate::export::window(app, ctx);
     crate::lasertools::windows(app, ctx);
+    // the cameras (pictures in, head moves), the macros' windows and keys, the file list
+    app.camera_tick(ctx);
+    app.cam_pnc_tick();
+    crate::camera_ui::windows(app, ctx);
+    crate::macros::windows(app, ctx);
+    crate::macros::shortcuts(app, ctx);
     crate::webtools::manage_window(app, ctx);
     crate::webtools::pump(app, ctx);
     crate::bugreport::window(app, ctx);

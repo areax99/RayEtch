@@ -1,6 +1,6 @@
 //! The design canvas: workspace grid, rulers, shapes, selection and drawing tools.
 
-use crate::app::{RayEtch, Drag, Tool};
+use crate::app::{RayEtch, Drag, RightTab, Tool};
 use crate::model::*;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
@@ -1205,6 +1205,8 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
             j += 1;
         }
     }
+    // the camera overlays (Telecamere/Sovrapposizioni) cover the grid, under the design
+    crate::camera::draw_overlays(app, &painter, ws);
     painter.rect_stroke(ws, 0.0, Stroke::new(1.0, Color32::from_rgb(90, 96, 108)), StrokeKind::Outside);
     // "Mostra la croce al centro dell'area di lavoro"
     // the typing cursor of a text being edited (in the toolbar's Testo box), drawn in the text
@@ -1465,6 +1467,10 @@ pub fn canvas(app: &mut RayEtch, ui: &mut egui::Ui) {
     }
     // the sheet an Incorporamento goes into, while its window is open or it runs
     crate::nesting::draw_sheet(app, &painter, &xf);
+    // Telecamera Stampa e taglia open: its registration marks, numbered
+    if app.right_tab == RightTab::CameraPnc && app.prefs.shown.camera_pnc {
+        crate::camera_pnc::draw_marks(app, &painter, &xf);
+    }
 
     // laser head position
     if let Some(hp) = app.head_pos {

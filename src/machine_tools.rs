@@ -60,7 +60,7 @@ impl RayEtch {
     }
 
     /// A jog to a point in the laser's coordinates (the ones its position is reported in).
-    fn jog_to_laser_point(&mut self, p: P2) {
+    pub fn jog_to_laser_point(&mut self, p: P2) {
         let line = if self.doc.device.machine_coords {
             crate::gcode::jog_line(true, p[0], p[1], self.jog_speed).replacen("$J=G90", "$J=G53", 1)
         } else {

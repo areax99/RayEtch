@@ -16,14 +16,13 @@ use crate::i18n::{tr, trf};
 use crate::model::{BBox, Geometry, P2, Polyline};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
 
 /// The menu's rows; `can` says which can run now.
 pub fn rows(can: &dyn Fn(&str) -> bool) -> Vec<FileRow> {
     let mac = cfg!(target_os = "macos");
     let alt = if mac { "⌥" } else { "Alt+" };
     let k = |a: &str, b: &str| -> &'static str { Box::leak(format!("{a}{b}").into_boxed_str()) };
-    let it = |id: &str, label: &str, keys: &'static str| FileRow::Item(id.into(), label.into(), keys, can(id));
+    let it = |id: &str, label: &str, keys: &'static str| FileRow::Item(id.into(), label.into(), crate::hotkeys::label(id, keys), can(id));
     vec![
         FileRow::Sub(
             tr("Stampa e taglia").into(),
@@ -70,6 +69,9 @@ pub struct PrintCut {
     /// the fit in use: Some(true) scales, Some(false) only turns and moves
     pub fit: Option<bool>,
     pub wizard: bool,
+    /// Telecamera Stampa e taglia's fit (design → laser, x' = m0·x + m1·y + m2, y' = m3·x + m4·y + m5);
+    /// it and the two targets replace each other
+    pub affine: Option<[f64; 6]>,
 }
 
 /// Targets closer than this can't give a direction (the original's "Insufficient separation").
@@ -80,6 +82,10 @@ impl PrintCut {
     /// targets' midpoint, turned by the angle between the two lines, scaled by their length ratio
     /// when `scale` (otherwise kept at 1:1).
     pub fn map(&self, p: P2) -> P2 {
+        // Telecamera Stampa e taglia: the fit found from three or more marks
+        if let (Some(m), Some(_)) = (self.affine, self.fit) {
+            return [m[0] * p[0] + m[1] * p[1] + m[2], m[3] * p[0] + m[4] * p[1] + m[5]];
+        }
         let (Some(a), Some(b), Some(scale)) = (self.a, self.b, self.fit) else { return p };
         let dv = [b.design[0] - a.design[0], b.design[1] - a.design[1]];
         let lv = [b.laser[0] - a.laser[0], b.laser[1] - a.laser[1]];
@@ -164,14 +170,27 @@ impl RayEtch {
             self.laser.send(crate::laser::Cmd::Realtime(b'?'));
             return;
         };
+        let at = machine_to_design(self, head);
+        self.pnc_set_target_at(second, at);
+    }
+
+    /// The same with the printed target's place given directly (the camera's Stampa e taglia:
+    /// clicked on the camera picture), in design millimetres.
+    pub fn pnc_set_target_at(&mut self, second: bool, at: P2) {
+        let items = self.selection_items();
+        if items.len() != 1 {
+            self.pnc_message(tr("Deve essere selezionata una sola forma. Raggruppa più forme per usarle come target"));
+            return;
+        }
         let mut b = BBox::empty();
         for s in self.doc.shapes.iter().filter(|s| items[0].contains(&s.id)) {
             b.union(&s.bbox());
         }
-        let t = Target { design: b.center(), laser: machine_to_design(self, head) };
+        let t = Target { design: b.center(), laser: at };
         if !second {
             self.pnc.a = Some(t);
             self.pnc.fit = None;
+            self.pnc.affine = None;
             self.status = tr("Primo target impostato: ora seleziona il secondo target e sposta il laser sul suo centro").into();
             return;
         }
@@ -189,6 +208,7 @@ impl RayEtch {
         } else {
             self.pnc.b = Some(t);
             self.pnc.fit = None;
+            self.pnc.affine = None;
             self.status = tr("Secondo target impostato: scegli Allinea output ai target").into();
         }
     }
@@ -204,6 +224,7 @@ impl RayEtch {
         if self.pnc.a.is_none() || self.pnc.b.is_none() {
             return;
         }
+        self.pnc.affine = None;
         self.pnc.fit = Some(scale);
         let (a, b) = (self.pnc.a.unwrap(), self.pnc.b.unwrap());
         let dl = (b.design[0] - a.design[0]).hypot(b.design[1] - a.design[1]);
@@ -677,113 +698,10 @@ fn taper_window(app: &mut RayEtch, ctx: &egui::Context) {
     }
 }
 
-// ------------------------------------------------------------------ Gestisci telecamere
-
-/// The cameras this computer has, found in the background (the system's own list).
-#[derive(Clone, Default)]
-pub struct Cameras {
-    pub list: Arc<Mutex<Option<Vec<String>>>>,
-}
-
-impl Cameras {
-    pub fn scan(ctx: &egui::Context) -> Self {
-        let c = Cameras::default();
-        let list = c.list.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let found = find_cameras();
-            if let Ok(mut l) = list.lock() {
-                *l = Some(found);
-            }
-            ctx.request_repaint();
-        });
-        c
-    }
-}
-
-fn find_cameras() -> Vec<String> {
-    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-    if cfg!(target_os = "macos") {
-        // system_profiler lists each camera as an indented "Name:" heading
-        run("system_profiler", &["SPCameraDataType"])
-            .lines()
-            .filter(|l| l.starts_with("    ") && !l.starts_with("      ") && l.trim_end().ends_with(':'))
-            .map(|l| l.trim().trim_end_matches(':').to_string())
-            .collect()
-    } else if cfg!(windows) {
-        run("powershell", &["-NoProfile", "-Command", "Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -eq 'Camera' -or $_.PNPClass -eq 'Image' } | ForEach-Object { $_.Name }"])
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect()
-    } else {
-        let mut v: Vec<String> = std::fs::read_dir("/sys/class/video4linux")
-            .map(|d| {
-                d.flatten()
-                    .map(|e| {
-                        let name = std::fs::read_to_string(e.path().join("name")).unwrap_or_default();
-                        format!("{} ({})", name.trim(), e.file_name().to_string_lossy())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort();
-        v
-    }
-}
-
-fn cameras_window(app: &mut RayEtch, ctx: &egui::Context) {
-    let Some(c) = app.cameras.clone() else { return };
-    let mut open = true;
-    let mut close = false;
-    crate::theme::centered(ctx, "cameras", egui::Window::new(tr("Gestisci telecamere")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
-        ui.set_min_width(380.0);
-        ui.label(egui::RichText::new(tr("Telecamere trovate su questo computer")).strong());
-        ui.add_space(4.0);
-        egui::Frame::new().fill(crate::theme::p().field).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-            ui.set_min_height(120.0);
-            ui.set_width(ui.available_width());
-            match c.list.lock().ok().and_then(|l| l.clone()) {
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(tr("Ricerca in corso…"));
-                    });
-                }
-                Some(l) if l.is_empty() => {
-                    ui.label(tr("Nessuna telecamera trovata."));
-                }
-                Some(l) => {
-                    for n in l {
-                        ui.label(format!("📷  {n}"));
-                    }
-                }
-            }
-        });
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(tr("RayEtch elenca le telecamere ma non mostra ancora la loro immagine sul piano di lavoro.")).color(crate::theme::p().text_dim));
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button(tr("Aggiorna")).clicked() {
-                app.cameras = Some(Cameras::scan(ui.ctx()));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr("Chiudi")).clicked() {
-                    close = true;
-                }
-            });
-        });
-    });
-    if close || !open {
-        app.cameras = None;
-    }
-}
-
 pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
     pnc_wizard_window(app, ctx);
     rotary_window(app, ctx);
     taper_window(app, ctx);
-    cameras_window(app, ctx);
     crate::machine_tools::windows(app, ctx);
 }
 
@@ -799,6 +717,7 @@ mod tests {
             b: Some(Target { design: [100.0, 0.0], laser: [50.0, 150.0] }),
             fit: Some(true),
             wizard: false,
+            affine: None,
         };
         for (d, l) in [([0.0, 0.0], [50.0, 50.0]), ([100.0, 0.0], [50.0, 150.0]), ([50.0, 10.0], [40.0, 100.0])] {
             let q = p.map(d);

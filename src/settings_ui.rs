@@ -308,7 +308,7 @@ fn import_tab(ui: &mut egui::Ui, p: &mut Prefs) {
 }
 
 fn camera_tab(ui: &mut egui::Ui, p: &mut Prefs) {
-    ui.label(egui::RichText::new(tr("RayEtch non gestisce ancora le fotocamere: queste impostazioni vengono solo ricordate.")).color(theme::p().text_dim));
+    ui.label(egui::RichText::new(tr("Le telecamere si aggiungono e si regolano nel pannello Telecamere/Sovrapposizioni (menu Finestra).")).color(theme::p().text_dim));
     ui.add_space(6.0);
     ui.columns(2, |c| {
         group(&mut c[0], tr("Sistema di acquisizione della fotocamera"), |ui| {
@@ -319,6 +319,12 @@ fn camera_tab(ui: &mut egui::Ui, p: &mut Prefs) {
             ui.horizontal(|ui| {
                 ui.label(tr("Dimensione massima sovrapposizione:"));
                 ui.add(egui::DragValue::new(&mut p.overlay_max_mb).range(10..=4000).suffix(" MB"));
+            });
+            // the guide's "Default Overlay Image"
+            ui.horizontal(|ui| {
+                ui.label(tr("Immagine di sovrapposizione predefinita:"));
+                ui.radio_value(&mut p.camera_overlay_bw, false, tr("A colori"));
+                ui.radio_value(&mut p.camera_overlay_bw, true, tr("Bianco e nero"));
             });
         });
     });
@@ -392,6 +398,40 @@ pub fn text_edit_window(app: &mut RayEtch, ctx: &egui::Context) {
     }
 }
 
+/// The settings each tab shows, by their names in prefs.json.
+const TAB_KEYS: [&[&str]; 6] = [
+    &[
+        "autosave_minutes", "beginner_mode", "ignore_out_of_bounds", "invert_wheel_zoom", "save_cut_selected_in_project", "default_cut_selected",
+        "default_use_selection_origin", "save_job_origin_in_project", "save_move_rotate_scale_switches", "load_default_layer_settings",
+        "select_after_drawing", "show_page_tabs", "use_system_clipboard", "error_sound_on_send_fail", "ignore_start_when_monitor_off",
+        "start_button_no_focus", "save_job_log", "internal_file_dialogs", "default_font", "default_text_height", "right_to_left_text",
+        "double_click_edits_text",
+    ],
+    &["inches", "snap_to_objects", "snap_to_grid", "grid_contrast", "grid_spacing", "snap_grid_distance", "click_tolerance_px", "snap_object_distance_px", "nudge_fine", "nudge", "nudge_coarse"],
+    &[
+        "antialiasing", "filled_rendering", "reduce_motion", "dark_background", "palette_labels", "screen_size_checks", "fullscreen_line_cursor",
+        "show_rotary_toggle", "show_cylinder_toggle", "show_center_cross", "high_dpi_workspace", "handle_size", "toolbar_icon_size", "curve_quality",
+        "font_size", "theme",
+    ],
+    &[
+        "group_imported", "import_hidden_ai_layers", "select_imported", "center_imported", "import_on_tool_layers", "dxf_auto_units", "dxf_unit",
+        "dxf_ignore_text", "dxf_close_tolerance", "dxf_export_arcs", "svg_dpi", "svg_auto_dpi", "hpgl_units", "curve_tolerance", "print_line_width",
+    ],
+    &["camera_recommended", "overlay_max_mb", "camera_preview_quality", "camera_preview_fps", "camera_default_fps", "camera_overlay_bw"],
+    &["api_network_access"],
+];
+
+/// `p` with the settings of tab `tab` back to their defaults (the rest as it is).
+fn reset_tab(p: &Prefs, tab: usize) -> Prefs {
+    let (Ok(serde_json::Value::Object(mut cur)), Ok(serde_json::Value::Object(def))) = (serde_json::to_value(p), serde_json::to_value(Prefs::default())) else { return p.clone() };
+    for k in TAB_KEYS[tab.min(TAB_KEYS.len() - 1)] {
+        if let Some(v) = def.get(*k) {
+            cur.insert(k.to_string(), v.clone());
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(cur)).unwrap_or_else(|_| p.clone())
+}
+
 pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
     if !app.show_settings {
         app.prefs_draft = None;
@@ -432,9 +472,12 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button(tr("Ripristina alle impostazioni predefinite...")).clicked() {
-                draft = Prefs::default();
-                updates = true;
+            // "Reset all … settings on this tab to their default values" (the original's tooltip)
+            if ui.button(tr("Ripristina alle impostazioni predefinite...")).on_hover_text(tr("Riporta ai valori predefiniti le impostazioni di questa scheda")).clicked() {
+                draft = reset_tab(&draft, tab);
+                if tab == 0 {
+                    updates = true;
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new("OK").min_size(vec2(90.0, 26.0))).clicked() {
@@ -461,5 +504,29 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
     } else {
         app.prefs_draft = Some(draft);
         app.prefs_updates = Some(updates);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tab_resets_only_its_own_settings() {
+        let names = match serde_json::to_value(Prefs::default()).unwrap() {
+            serde_json::Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        for keys in TAB_KEYS {
+            for k in keys {
+                assert!(names.contains_key(*k), "{k}");
+            }
+        }
+        let mut p = Prefs::default();
+        p.beginner_mode = true;
+        p.grid_spacing = 25.0;
+        let q = reset_tab(&p, 0);
+        assert!(!q.beginner_mode);
+        assert_eq!(q.grid_spacing, 25.0);
     }
 }

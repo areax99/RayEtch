@@ -55,7 +55,8 @@ impl RayEtch {
             "undo" => !self.undo.is_empty(),
             "redo" => !self.redo.is_empty(),
             "select_all" | "preview" | "export_gcode" | "export_svg" | "export" | "print_black" | "print_color" => has_shapes,
-            "save_capture" | "none" => false,
+            "save_capture" => self.camera.overlays.iter().any(|o| o.is_some()),
+            "none" => false,
             "invert_selection" | "delete_dups" | "select_open" | "select_open_fill" | "select_layer" | "flash_layer" | "select_circles" => has_shapes,
             "paste_in_place" => !self.clipboard.is_empty() && !busy,
             "undo_history" => !self.undo.is_empty() || !self.redo.is_empty(),
@@ -88,7 +89,7 @@ impl RayEtch {
             "taper" => self.doc.device.rotary.enabled && n > 0 && !busy,
             "center_finder" | "machine_settings" => self.connected.is_some(),
             "zoom_sel" => has_shapes,
-            "dock_art" | "dock_camera_pnc" | "dock_cameras" | "dock_files" | "dock_macros" => false,
+            "dock_art" => false,
             "home" | "unlock" | "fire_on" | "fire_off" | "run_gcode" | "goto_origin" => self.connected.is_some(),
             other if other.starts_with("align_") => items() >= 2,
             _ => true,
@@ -176,6 +177,7 @@ pub fn install(ctx: &egui::Context) -> Option<SystemMenu> {
                         "print_color" => Some(Accelerator::new(shift_meta, Code::KeyP)),
                         _ => None,
                     };
+                    let acc = if acc.is_some() { crate::hotkeys::accelerator(&id).unwrap_or(acc) } else { None };
                     parent.append(&item(&id, &label, acc)).ok()?
                 }
                 FileRow::Sub(title, items) => {
@@ -263,6 +265,7 @@ pub fn install(ctx: &egui::Context) -> Option<SystemMenu> {
                         "toggle_docks" => Some(Accelerator::new(Modifiers::empty(), Code::F12)),
                         _ => None,
                     };
+                    let acc = if acc.is_some() { crate::hotkeys::accelerator(&id).unwrap_or(acc) } else { None };
                     parent.append(&item(&id, &label, acc)).ok()?
                 }
                 FileRow::Sub(title, items) => {
@@ -360,9 +363,9 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
                     crate::filemenu::open_folder(&d);
                 }
             }
-            "prefs_backup" => app.import_prefs(ctx, true),
+            "prefs_backup" => app.open_prefs_backups(),
             "shortcuts" => app.show_shortcuts = true,
-            "bundle_import" => app.import_bundle(ctx),
+            "bundle_import" => app.import_bundle(),
             "bundle_export" => app.export_bundle(),
             "print_black" => app.print(false),
             "print_color" => app.print(true),
@@ -414,7 +417,14 @@ pub fn run(app: &mut RayEtch, ctx: &egui::Context, id: &str) {
             "pnc_align" => app.pnc_align(true),
             "pnc_align_noscale" => app.pnc_align(false),
             "pnc_reset" => app.pnc_reset(),
-            "cameras" => app.cameras = Some(crate::lasertools::Cameras::scan(ctx)),
+            "cameras" => {
+                app.camera.scan_usb(ctx);
+                app.camera.ui.manage = true;
+            }
+            "save_capture" => {
+                let m = if app.camera.overlays[0].is_some() { crate::camera::Mount::Overhead } else { crate::camera::Mount::Head };
+                app.camera_save_background(m);
+            }
             "rotary" => app.rotary_dialog = Some(app.doc.device.rotary.clone()),
             "taper" => {
                 let d = app.doc.device.rotary.object_diameter;

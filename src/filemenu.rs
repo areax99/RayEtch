@@ -76,6 +76,11 @@ pub fn backup_prefs() {
     if !dst.exists() {
         let _ = std::fs::create_dir_all(dir.join("backups"));
         let _ = std::fs::copy(&src, &dst);
+        // the devices of the day too: Carica preferenze di backup lists them
+        let dev = dir.join("devices.json");
+        if dev.exists() {
+            let _ = std::fs::copy(&dev, dir.join("backups").join(format!("devices-{day}.json")));
+        }
     }
 }
 
@@ -85,7 +90,7 @@ pub fn rows(image_selected: bool, has_shapes: bool) -> Vec<FileRow> {
     let mac = cfg!(target_os = "macos");
     let (cmd, shift_cmd, alt, alt_cmd) = if mac { ("⌘", "⇧⌘", "⌥", "⌥⌘") } else { ("Ctrl+", "Ctrl+Maiusc+", "Alt+", "Ctrl+Alt+") };
     let k = |a: &str, b: &str| -> &'static str { Box::leak(format!("{a}{b}").into_boxed_str()) };
-    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), keys, on);
+    let it = |id: &str, label: &str, keys: &'static str, on: bool| Item(id.into(), label.into(), crate::hotkeys::label(id, keys), on);
     let recent_sub = |templates: bool| {
         let list = recent(templates);
         let mut v: Vec<FileRow> = list
@@ -137,8 +142,8 @@ pub fn rows(image_selected: bool, has_shapes: bool) -> Vec<FileRow> {
         it("print_color", tr("Stampa (mantieni i colori)"), k(shift_cmd, "P"), has_shapes),
         Sep,
         it("img_save", tr("Salva bitmap elaborata"), "", image_selected),
-        // no camera support in RayEtch yet: there is no background capture to save
-        it("save_capture", tr("Salva acquisizione sfondo"), "", false),
+        // the camera overlay (greyed out by RayEtch::can until there is one)
+        it("save_capture", tr("Salva acquisizione sfondo"), "", true),
     ];
     if !mac {
         v.push(Sep);
@@ -232,78 +237,6 @@ impl RayEtch {
         }
     }
 
-    /// "Esporta pacchetto": every settings file (preferences, devices, material libraries, cut
-    /// defaults, templates...) in one ZIP to move to another computer.
-    pub fn export_bundle(&mut self) {
-        let Some(dir) = settings_dir() else { return };
-        let Some(p) = rfd::FileDialog::new().add_filter(tr("Pacchetto RayEtch"), &[BUNDLE_EXT]).set_file_name(format!("rayetch.{BUNDLE_EXT}")).save_file() else { return };
-        let res = (|| -> Result<usize, String> {
-            let f = std::fs::File::create(&p).map_err(|e| e.to_string())?;
-            let mut z = zip::ZipWriter::new(f);
-            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            let mut n = 0;
-            let mut stack = vec![dir.clone()];
-            while let Some(d) = stack.pop() {
-                for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
-                    let path = e.path();
-                    let rel = path.strip_prefix(&dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-                    // the backups and autosave stay behind
-                    if rel.starts_with("backups") || rel.starts_with("autosave") || rel.starts_with('.') {
-                        continue;
-                    }
-                    if path.is_dir() {
-                        stack.push(path);
-                    } else {
-                        z.start_file(rel, opts).map_err(|e| e.to_string())?;
-                        std::io::copy(&mut std::fs::File::open(&path).map_err(|e| e.to_string())?, &mut z).map_err(|e| e.to_string())?;
-                        n += 1;
-                    }
-                }
-            }
-            z.finish().map_err(|e| e.to_string())?;
-            Ok(n)
-        })();
-        match res {
-            Ok(n) => self.status = trf("Pacchetto esportato ({} file): {}", &[&n, &p.display()]),
-            Err(e) => self.status = trf("Esportazione non riuscita: {}", &[&e]),
-        }
-    }
-
-    /// "Importa pacchetto": a bundle's files go into the settings folder (existing ones are
-    /// replaced), then the preferences are applied.
-    pub fn import_bundle(&mut self, ctx: &egui::Context) {
-        let Some(dir) = settings_dir() else { return };
-        let Some(p) = rfd::FileDialog::new().add_filter(tr("Pacchetto RayEtch"), &[BUNDLE_EXT, "zip"]).pick_file() else { return };
-        // a copy of the current settings first, in case the bundle wasn't the right one
-        backup_prefs();
-        let res = (|| -> Result<usize, String> {
-            let mut z = zip::ZipArchive::new(std::fs::File::open(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            let mut n = 0;
-            for i in 0..z.len() {
-                let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-                let Some(rel) = f.enclosed_name() else { continue };
-                if f.is_dir() {
-                    continue;
-                }
-                let out = dir.join(rel);
-                if let Some(parent) = out.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                std::io::copy(&mut f, &mut std::fs::File::create(&out).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                n += 1;
-            }
-            Ok(n)
-        })();
-        match res {
-            Ok(n) => {
-                self.apply_prefs(crate::prefs::Prefs::load(), ctx);
-                self.menu_dirty = true;
-                self.status = trf("Pacchetto importato ({} file). Alcune impostazioni si applicano al prossimo avvio.", &[&n]);
-            }
-            Err(e) => self.status = trf("Importazione non riuscita: {}", &[&e]),
-        }
-    }
-
     /// Open a recent project or template (a template starts a new unnamed project).
     pub fn open_recent(&mut self, templates: bool, i: usize, ctx: &egui::Context) {
         if let Some(p) = recent(templates).get(i).cloned() {
@@ -360,59 +293,6 @@ pub fn notes_window(app: &mut RayEtch, ctx: &egui::Context) {
     }
     if !open {
         app.show_notes = false;
-    }
-}
-
-/// "Modifica tasti di scelta rapida": the keyboard shortcuts RayEtch answers to.
-pub fn shortcuts_window(app: &mut RayEtch, ctx: &egui::Context) {
-    if !app.show_shortcuts {
-        return;
-    }
-    let mac = cfg!(target_os = "macos");
-    let (c, s, a) = if mac { ("⌘", "⇧", "⌥") } else { ("Ctrl+", "Maiusc+", "Alt+") };
-    let rows: Vec<(String, &str)> = vec![
-        (format!("{c}N"), tr("Nuovo")),
-        (format!("{c}O"), tr("Apri")),
-        (format!("{c}I"), tr("Importa")),
-        (format!("{a}{c}N"), tr("Mostra note")),
-        (format!("{c}S"), tr("Salva")),
-        (format!("{s}{c}S"), tr("Salva con nome")),
-        (format!("{a}X"), tr("Esporta")),
-        (format!("{c}P"), tr("Stampa (solo nero)")),
-        (format!("{s}{c}P"), tr("Stampa (mantieni i colori)")),
-        (format!("{c}Z"), tr("Annulla")),
-        (format!("{s}{c}Z"), tr("Ripristina")),
-        (format!("{c}A"), tr("Seleziona tutto")),
-        (format!("{s}{c}I"), tr("Inverti selezione")),
-        (format!("{c}X / {c}C / {c}V"), tr("Taglia / Copia / Incolla")),
-        (format!("{a}V"), tr("Incolla in posizione")),
-        (format!("{c}D"), tr("Duplica")),
-        (format!("{s}{c}C"), tr("Converti in percorso")),
-        (format!("{s}{c}B"), tr("Converti in bitmap")),
-        (format!("{a}J"), tr("Unisci automaticamente le forme selezionate")),
-        (format!("{a}{s}O"), tr("Ottimizza le forme selezionate")),
-        (format!("{a}D"), tr("Elimina duplicati")),
-        (format!("{c}G / {s}{c}G"), tr("Raggruppa / Separa")),
-        (format!("{c}K"), tr("Ritaglia")),
-        (format!("{a}P"), tr("Anteprima")),
-        ("+ / −".into(), tr("Ingrandisci / Riduci")),
-    ];
-    let mut open = true;
-    crate::theme::centered(ctx, "shortcuts", egui::Window::new(tr("Tasti di scelta rapida")).open(&mut open).resizable(false).collapsible(false)).show(ctx, |ui| {
-        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-            egui::Grid::new("keys").num_columns(2).striped(true).spacing(egui::vec2(24.0, 4.0)).show(ui, |ui| {
-                for (k, what) in &rows {
-                    ui.label(*what);
-                    ui.label(egui::RichText::new(k).monospace());
-                    ui.end_row();
-                }
-            });
-        });
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(tr("Per ora i tasti non si possono cambiare: questo è l'elenco di quelli attivi.")).small().color(crate::theme::p().text_dim));
-    });
-    if !open {
-        app.show_shortcuts = false;
     }
 }
 

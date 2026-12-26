@@ -1120,6 +1120,14 @@ pub fn plan(doc: &Document, selection: &[u64], opts: &JobOptions) -> Job {
         if !cs.output {
             continue;
         }
+        // "Modalità principiante": fills bidirectional, all at once, at 0°; no tabs
+        let simple;
+        let cs = if crate::beginner::on() {
+            simple = crate::beginner::simple_setting(cs);
+            &simple
+        } else {
+            cs
+        };
         let row_shapes: Vec<&Shape> = shapes.iter().copied().filter(|s| doc.row_of(s) == row).collect();
         if row_shapes.is_empty() {
             continue;
