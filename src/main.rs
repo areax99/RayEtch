@@ -107,7 +107,7 @@ fn main() -> eframe::Result<()> {
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     #[cfg(not(target_os = "macos"))]
-    let viewport = viewport.with_decorations(false);
+    let viewport = viewport.with_decorations(true);
     let first = renderer();
     let run = |renderer: eframe::Renderer, screenshot: Option<std::path::PathBuf>, open_file: Option<std::path::PathBuf>| {
         let options = eframe::NativeOptions { viewport: viewport.clone(), renderer, wgpu_options: wgpu_options(), ..Default::default() };
