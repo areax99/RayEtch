@@ -55,6 +55,43 @@ case "$MACHINE:$ARCH" in
     ;;
 esac
 
+# bindgen (fotocamera, V4L2) carica libclang durante la compilazione.
+has_libclang() {
+  [ -n "${LIBCLANG_PATH:-}" ] && return 0
+  for lib in /usr/lib*/libclang.so* /usr/lib*/libclang-[0-9]*.so* \
+    /usr/lib/*-linux-*/libclang.so* /usr/lib/*-linux-*/libclang-[0-9]*.so* \
+    /usr/lib*/llvm*/lib*/libclang.so* /usr/local/lib*/libclang.so*; do
+    [ -e "$lib" ] && return 0
+  done
+  command -v llvm-config >/dev/null 2>&1 &&
+    ls "$(llvm-config --libdir)"/libclang.so* >/dev/null 2>&1
+}
+
+MISSING=""
+command -v ${CC:-cc} >/dev/null 2>&1 || MISSING="$MISSING compilatore-C"
+if command -v pkg-config >/dev/null 2>&1; then
+  for module in libudev gtk+-3.0 webkit2gtk-4.1; do
+    pkg-config --exists "$module" || MISSING="$MISSING $module"
+  done
+else
+  MISSING="$MISSING pkg-config"
+fi
+printf '#include <linux/videodev2.h>\n' | ${CC:-cc} -E -x c - >/dev/null 2>&1 ||
+  MISSING="$MISSING linux/videodev2.h"
+has_libclang || MISSING="$MISSING libclang"
+if [ -n "$MISSING" ]; then
+  echo "Errore: dipendenze di compilazione mancanti:$MISSING" >&2
+  echo "Debian/Ubuntu: sudo apt install build-essential pkg-config libudev-dev libgtk-3-dev libwebkit2gtk-4.1-dev libclang-dev linux-libc-dev nasm" >&2
+  echo "Fedora: sudo dnf install gcc pkgconf systemd-devel gtk3-devel webkit2gtk4.1-devel clang-devel kernel-headers nasm" >&2
+  exit 1
+fi
+case "$ARCH" in
+  x86_64|i686)
+    command -v nasm >/dev/null 2>&1 ||
+      echo "Avviso: nasm non trovato; la decodifica JPEG della fotocamera sarà più lenta." >&2
+    ;;
+esac
+
 VERSION=$(awk '
   /^\[package\]$/ { in_package = 1; next }
   /^\[/ { in_package = 0 }
@@ -115,6 +152,7 @@ for SIZE in 16 32 48 64 128 256; do
 done
 install -m 644 packaging/linux/rayetch.desktop "$PACKAGE_DIR/rayetch.desktop"
 install -m 644 packaging/linux/rayetch-mime.xml "$PACKAGE_DIR/rayetch-mime.xml"
+install -m 644 packaging/linux/70-rayetch-laser.rules "$PACKAGE_DIR/70-rayetch-laser.rules"
 install -m 755 packaging/linux/install-package.sh "$PACKAGE_DIR/install.sh"
 install -m 755 packaging/linux/install-with-dependencies.sh "$PACKAGE_DIR/install-with-dependencies.sh"
 install -m 755 packaging/linux/uninstall-package.sh "$PACKAGE_DIR/uninstall.sh"

@@ -893,6 +893,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("Accelerazione taglio X:", "切割加速度 X："),
     ("Acceso: la posizione del laser è mostrata nelle coordinate della macchina (MPos); spento: in quelle di lavoro (WPos)", "开启：激光位置以机器坐标 (MPos) 显示；关闭：以工作坐标 (WPos) 显示"),
     ("Accesso al laser", "激光器访问权限"),
+    ("Accesso al laser concesso: ora puoi riprovare.", "已获得激光器访问权限：现在可以重试。"),
     ("Accesso al laser concesso: lo cerco di nuovo…", "已获得激光器访问权限：正在重新查找…"),
     ("Accesso non concesso: {}", "未获得访问权限：{}"),
     ("Aggancia agli oggetti", "吸附到对象"),

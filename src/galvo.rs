@@ -17,6 +17,26 @@ const EP_IN: u8 = 0x88;
 /// The longest wait for the board to take the next packet (*estimated*).
 const PACKET_WAIT: Duration = Duration::from_secs(30);
 
+/// Linux: the board's USB node the system last refused for lack of permission, until the window
+/// takes it to offer "Consenti l'accesso al laser" (the board is opened on threads of its own).
+static DENIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The refused USB node, once.
+pub fn take_denied() -> Option<String> {
+    DENIED.lock().ok().and_then(|mut d| d.take())
+}
+
+/// Whether `port` is a USB node (a Galvo board) and not a serial port.
+pub fn is_usb_node(port: &str) -> bool {
+    port.starts_with("/dev/bus/usb/")
+}
+
+/// The USB node of a device on Linux.
+#[cfg(any(target_os = "linux", test))]
+fn usb_node(bus: u8, address: u8) -> String {
+    format!("/dev/bus/usb/{bus:03}/{address:03}")
+}
+
 pub struct Board {
     iface: nusb::Interface,
 }
@@ -25,7 +45,15 @@ impl Board {
     /// The first JCZ board on USB.
     pub fn open() -> Result<Board, String> {
         let info = nusb::list_devices().map_err(|e| e.to_string())?.find(|d| d.vendor_id() == VID && d.product_id() == PID).ok_or_else(|| crate::i18n::tr("Nessuna scheda Galvo JCZ trovata sulle porte USB").to_string())?;
-        let dev = info.open().map_err(|e| e.to_string())?;
+        let dev = info.open().map_err(|e| {
+            #[cfg(target_os = "linux")]
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                if let Ok(mut d) = DENIED.lock() {
+                    *d = Some(usb_node(info.bus_number(), info.device_address()));
+                }
+            }
+            e.to_string()
+        })?;
         let iface = dev.claim_interface(0).map_err(|e| e.to_string())?;
         Ok(Board { iface })
     }
@@ -120,4 +148,23 @@ pub fn stop() -> Result<(), String> {
     b.command([jcz::STOP_LIST, 0, 0, 0, 0, 0])?;
     b.command([jcz::DISABLE_LASER, 0, 0, 0, 0, 0])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usb_nodes() {
+        assert_eq!(usb_node(1, 7), "/dev/bus/usb/001/007");
+        assert!(is_usb_node(&usb_node(3, 112)));
+        assert!(!is_usb_node("/dev/ttyUSB0"));
+    }
+
+    /// The access button only helps if the rule names the board this module opens.
+    #[test]
+    fn udev_rule_covers_the_board() {
+        let ids = format!("ATTR{{idVendor}}==\"{VID:04x}\", ATTR{{idProduct}}==\"{PID:04x}\"");
+        assert!(crate::laser::LINUX_UDEV_RULE.lines().any(|l| l.starts_with("SUBSYSTEM==\"usb\"") && l.contains(&ids)));
+    }
 }

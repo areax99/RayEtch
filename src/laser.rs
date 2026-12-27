@@ -259,10 +259,11 @@ pub const LINUX_UDEV_RULE: &str = include_str!("../packaging/linux/70-rayetch-la
 /// Where the rule goes.
 pub const LINUX_UDEV_PATH: &str = "/etc/udev/rules.d/70-rayetch-laser.rules";
 
-/// Linux: give this user access to USB serial lasers without the dialout group or logging out.
+/// Linux: give this user access to USB serial lasers and Galvo boards without the dialout group
+/// or logging out.
 /// The system's own password window (pkexec) asks once; then the udev rule is installed, udev
-/// re-reads its rules and re-applies them to the serial ports already plugged in, and `port`
-/// (the one that was refused) is opened up right away too. Blocks until the person answers.
+/// re-reads its rules and re-applies them to the lasers already plugged in, and `port`
+/// (the serial port or USB node that was refused) is opened up right away too. Blocks until the person answers.
 pub fn linux_grant_access(port: &str) -> Result<(), String> {
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let rule = LINUX_UDEV_RULE.replace('\'', "");
@@ -270,6 +271,7 @@ pub fn linux_grant_access(port: &str) -> Result<(), String> {
         "printf '%s' {rule} > {path} && chmod 644 {path} && \
          (udevadm control --reload-rules || true) && \
          (udevadm trigger --subsystem-match=tty --action=add || true) && \
+         (udevadm trigger --subsystem-match=usb --attr-match=idVendor=9588 --action=add || true) && \
          (udevadm settle --timeout=5 || true) && \
          ([ ! -e {port} ] || chmod a+rw {port})",
         rule = q(&rule),

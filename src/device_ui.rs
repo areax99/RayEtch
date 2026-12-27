@@ -390,7 +390,7 @@ fn import_scan_offsets() -> Option<Vec<ScanOffset>> {
     (!rows.is_empty()).then_some(rows)
 }
 
-/// Linux: the system refused the laser's port. One button installs the udev rule through the
+/// Linux: the system refused the laser's port (serial, or a Galvo board's USB node). One button installs the udev rule through the
 /// system's password window (no terminal, no logging out) and the search starts again at once.
 fn port_access_window(app: &mut RayEtch, ctx: &egui::Context) {
     // the password request finished
@@ -399,8 +399,9 @@ fn port_access_window(app: &mut RayEtch, ctx: &egui::Context) {
         match done {
             Some(Ok(())) => {
                 app.port_access_job = None;
-                app.port_denied = None;
-                app.status = tr("Accesso al laser concesso: lo cerco di nuovo…").into();
+                // a Galvo board isn't searched for: the person starts again what was refused
+                let galvo = app.port_denied.take().is_some_and(|p| crate::galvo::is_usb_node(&p));
+                app.status = if galvo { tr("Accesso al laser concesso: ora puoi riprovare.") } else { tr("Accesso al laser concesso: lo cerco di nuovo…") }.into();
                 app.console.push(app.status.clone());
                 app.autocon.queue.clear();
                 app.autocon.next_try = std::time::Instant::now();
@@ -443,7 +444,9 @@ fn port_access_window(app: &mut RayEtch, ctx: &egui::Context) {
         });
     }
     if later {
-        app.port_access_later.push(port);
+        if !crate::galvo::is_usb_node(&port) {
+            app.port_access_later.push(port);
+        }
         app.port_denied = None;
     }
 }

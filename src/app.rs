@@ -566,7 +566,7 @@ impl RayEtch {
                 app.job_timer = Some(t);
             }
             if v.contains("portaccess") {
-                app.port_denied = Some("/dev/ttyUSB0".into());
+                app.port_denied = Some(if v.contains("portaccessgalvo") { "/dev/bus/usb/001/007" } else { "/dev/ttyUSB0" }.into());
             }
             // RAYETCH_OPEN=focustest / centerfinder / centerdone / machinecfg (for testing):
             // the Strumenti laser windows, the last two with sample answers from a laser
@@ -1962,6 +1962,18 @@ impl RayEtch {
                 self.device_job = None;
             }
         }
+        // Linux refused the Galvo board: offer to open it up. "Più tardi" isn't remembered here:
+        // the board is only opened when the person asks, never by a search going round
+        if let Some(node) = crate::galvo::take_denied() {
+            let m = trf("RayEtch non ha il permesso di usare {}: premi «Consenti l'accesso al laser».", &[&node]);
+            if self.console.last() != Some(&m) {
+                self.console.push(m.clone());
+            }
+            self.status = m;
+            if self.port_access_job.is_none() {
+                self.port_denied = Some(node);
+            }
+        }
         for ev in self.laser.poll() {
             match ev {
                 Ev::Connected(n) => {
@@ -3018,6 +3030,10 @@ impl eframe::App for RayEtch {
         // the laser's events wake the window themselves; this only keeps an eye on it
         if self.connected.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        }
+        // the Ruida / Galvo threads don't wake it: look for their answer
+        if self.device_job.is_some() || self.live_frame.as_ref().is_some_and(|l| l.stop.is_some()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 }

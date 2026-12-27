@@ -8,7 +8,7 @@ fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 for FILE in install.sh rayetch rust-target icon.png document.png rayetch.desktop \
-  rayetch-mime.xml README.md LICENSE NOTICE; do
+  rayetch-mime.xml 70-rayetch-laser.rules README.md LICENSE NOTICE; do
   if [ ! -f "$ROOT/$FILE" ]; then
     echo "Errore: file del pacchetto mancante: $ROOT/$FILE; estrai l'intero archivio." >&2
     exit 1
@@ -112,6 +112,7 @@ fi
 printf 'Distribuzione: %s\nPacchetti di sistema richiesti:' "$DISTRO"
 printf ' %s' "$@"
 printf '\nI pacchetti saranno installati con sudo e resteranno dopo la disinstallazione di RayEtch.\n'
+printf 'Sarà installata anche la regola udev per usare i laser USB (resta dopo la disinstallazione).\n'
 printf 'Continuare? [s/N] '
 IFS= read -r ANSWER || ANSWER=""
 case "$ANSWER" in
@@ -136,5 +137,16 @@ case "$LDD_OUTPUT" in
     exit 1
     ;;
 esac
+
+RULE=/etc/udev/rules.d/70-rayetch-laser.rules
+if ! cmp -s "$ROOT/70-rayetch-laser.rules" "$RULE"; then
+  if sudo install -m 644 "$ROOT/70-rayetch-laser.rules" "$RULE"; then
+    sudo udevadm control --reload-rules || true
+    sudo udevadm trigger --subsystem-match=tty --action=add || true
+    sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=9588 --action=add || true
+  else
+    echo "Avviso: regola udev non installata; l'accesso ai laser USB potrebbe essere negato." >&2
+  fi
+fi
 
 exec sh "$ROOT/install.sh"
