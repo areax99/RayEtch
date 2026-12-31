@@ -2959,7 +2959,9 @@ impl eframe::App for RayEtch {
         self.poll_laser();
         self.poll_import(&ctx);
         self.auto_connect(&ctx);
-        crate::panels::window_resize_edges(&ctx);
+        if !crate::system_frame() {
+            crate::panels::window_resize_edges(&ctx);
+        }
         crate::vartext::sync(&self.doc.vars);
         // the recent projects changed: the macOS menu bar shows the new list
         if std::mem::take(&mut self.menu_dirty) && self.system_menu.is_some() {

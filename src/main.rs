@@ -106,9 +106,15 @@ fn main() -> eframe::Result<()> {
     let viewport = if screenshot.is_none() { viewport.with_maximized(true) } else { viewport };
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
-    #[cfg(not(target_os = "macos"))]
-    let viewport = viewport.with_decorations(false);
     let first = renderer();
+    // Windows with OpenGL keeps the system frame: there a frameless window opened maximised
+    // sits 7-8 pixels down and to the right (the invisible resize border), leaving a black band
+    // at the top and left and the mouse off the buttons (GitHub issue #3, Intel HD 4600). With
+    // DirectX 12, and on Linux, the window stays frameless with RayEtch's own buttons
+    let system_frame = cfg!(windows) && first == eframe::Renderer::Glow;
+    SYSTEM_FRAME.store(system_frame, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    let viewport = viewport.with_decorations(system_frame);
     let run = |renderer: eframe::Renderer, screenshot: Option<std::path::PathBuf>, open_file: Option<std::path::PathBuf>| {
         let options = eframe::NativeOptions { viewport: viewport.clone(), renderer, wgpu_options: wgpu_options(), ..Default::default() };
         eframe::run_native("RayEtch", options, Box::new(move |cc| Ok(Box::new(make_app(cc, screenshot, open_file)))))
@@ -166,6 +172,14 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     cfg
 }
 
+/// The window has the system's own frame and title bar (RayEtch's window buttons and drag area
+/// are then left out).
+pub static SYSTEM_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn system_frame() -> bool {
+    SYSTEM_FRAME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Which card draws the window, as the About page names it (a slow window in a virtual
 /// machine is usually the processor drawing: "Microsoft Basic Render Driver" or "llvmpipe").
 pub static GRAPHICS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -189,6 +203,11 @@ fn make_app(cc: &eframe::CreationContext<'_>, screenshot: Option<std::path::Path
     {
         {
             let mut a = app::RayEtch::new(cc, screenshot);
+            // Windows drew with the processor (no DirectX 12 driver for the card, e.g. Intel HD
+            // 4600): slow. The person is told how to try OpenGL (GitHub issue #3)
+            if GRAPHICS.get().is_some_and(|g| g.to_lowercase().contains("basic render")) {
+                a.status = i18n::tr("La grafica usa il processore ed è lenta: prova Impostazioni › Schermo › Motore grafico: OpenGL, poi riavvia.").into();
+            }
             if let Some(p) = open_file {
                 let lightburn = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("lbrn") || e.eq_ignore_ascii_case("lbrn2"));
                 if fileicon::is_project(&p) {

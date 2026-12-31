@@ -190,6 +190,33 @@ fn screen_tab(ui: &mut egui::Ui, p: &mut Prefs, lang: &mut Option<Option<crate::
             opt(ui, &mut p.show_center_cross, tr("Mostra la croce al centro dell'area di lavoro"), true);
             opt(ui, &mut p.high_dpi_workspace, tr("Disegno a DPI elevato dell'area di lavoro (più lento e dettaglio più preciso)"), true);
         });
+        // "Motore grafico" (RayEtch's own): how the window is drawn, read at start from
+        // renderer.json (main.rs). A card without a DirectX 12 driver makes Windows draw with the
+        // processor, slowly; OpenGL is then often much faster (GitHub issue #3)
+        ui.horizontal(|ui| {
+            ui.label(tr("Motore grafico"));
+            let now = crate::i18n::load_json::<String>("renderer.json").unwrap_or_else(|| "auto".into());
+            let name = |k: &str| match k {
+                "wgpu" => tr("DirectX 12 / Vulkan / Metal"),
+                "opengl" => "OpenGL",
+                _ => tr("Automatico"),
+            };
+            let mut pick = now.clone();
+            egui::ComboBox::from_id_salt("renderer").width(200.0).selected_text(name(&now)).show_ui(ui, |ui| {
+                for k in ["auto", "wgpu", "opengl"] {
+                    ui.selectable_value(&mut pick, k.to_string(), name(k));
+                }
+            });
+            if pick != now {
+                crate::i18n::save_json("renderer.json", &pick);
+            }
+            ui.label(egui::RichText::new(tr("(vale dal prossimo avvio)")).small().color(crate::theme::p().text_dim));
+        });
+        let g = crate::GRAPHICS.get().cloned().unwrap_or_default();
+        if !g.is_empty() {
+            ui.label(egui::RichText::new(crate::i18n::trf("Scheda grafica in uso: {}", &[&g])).small().color(crate::theme::p().text_dim));
+        }
+        ui.add_space(4.0);
         let sizes = ["Normale", "Grande", "Più grande", "Molto grande", "Enorme"];
         let icon_sizes = ["Piccola", "Normale", "Grande", "Più grande", "Enorme"];
         let quality = ["Bassa", "Media", "Normale", "Alta", "Massima"];

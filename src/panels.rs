@@ -521,16 +521,21 @@ pub fn menu_bar(app: &mut RayEtch, ui: &mut egui::Ui) {
             });
             // no system title bar on Linux and Windows: the window buttons live here, and the
             // empty part of the bar moves the window
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                window_buttons(ui);
-                window_drag_area(ui);
-            });
+            if !crate::system_frame() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    window_buttons(ui);
+                    window_drag_area(ui);
+                });
+            }
         });
     });
 }
 
 /// The empty rest of a bar: drag it to move the window, double-click it to maximise or restore.
 pub fn window_drag_area(ui: &mut egui::Ui) {
+    if crate::system_frame() {
+        return;
+    }
     let size = vec2(ui.available_width().max(0.0), ui.available_height().max(20.0));
     let (_, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     if resp.drag_started_by(egui::PointerButton::Primary) {
