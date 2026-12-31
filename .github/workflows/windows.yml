@@ -1,0 +1,93 @@
+# Crea gli installer Windows di RayEtch (-setup.exe) e gli ZIP portabili, x86_64 e ARM64.
+# Equivale a: build-release.local.py  e  build-release.local.py --installer
+# Avvio: scheda Actions > Pacchetti Windows > Run workflow, oppure push di un tag v*.
+name: Pacchetti Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  compila:
+    name: compila ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2022
+          - arch: aarch64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.arch }}-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/$env:TARGET/rustup-init.exe" -OutFile "$env:RUNNER_TEMP\rustup-init.exe"
+          & "$env:RUNNER_TEMP\rustup-init.exe" -y --profile minimal --default-toolchain "stable-$env:TARGET"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
+
+      - name: Compila
+        shell: pwsh
+        run: cargo "+stable-$env:TARGET" build --release --locked --target $env:TARGET
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe-${{ matrix.arch }}
+          path: target/${{ matrix.arch }}-pc-windows-msvc/release/rayetch.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  installer:
+    name: installer ${{ matrix.arch }}
+    needs: compila
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    # NSIS gira anche su Linux, come con --installer-from-zip.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: exe-${{ matrix.arch }}
+          path: exe
+
+      - name: NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis zip
+
+      - name: Crea installer e ZIP
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          VERSION=$(sed -n 's/^version *= *"\(.*\)".*/\1/p' Cargo.toml | head -n 1)
+          case "$VERSION" in *-*) CHANNEL="" ;; *) CHANNEL="-beta" ;; esac
+          LABEL="RayEtch-v${VERSION}${CHANNEL}-windows-${ARCH}"
+          mkdir -p "release-archives" "zip/$LABEL"
+          cp exe/rayetch.exe README.md LICENSE NOTICE "zip/$LABEL/"
+          (cd zip && zip -r "../release-archives/$LABEL.zip" "$LABEL")
+          makensis -WX \
+            "-DAPP_VERSION=$VERSION" "-DARCH=$ARCH" \
+            "-DAPP_BINARY=$PWD/exe/rayetch.exe" \
+            "-DDOCUMENTS=$PWD" "-DROOT=$PWD" \
+            "-DOUTPUT=$PWD/release-archives/$LABEL-setup.exe" \
+            packaging/windows/rayetch.nsi
+          ls -lh release-archives
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rayetch-windows-${{ matrix.arch }}
+          path: release-archives/*
+          if-no-files-found: error
