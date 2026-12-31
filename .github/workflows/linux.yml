@@ -1,0 +1,52 @@
+# Crea i pacchetti Linux di RayEtch per x86_64 e ARM64.
+# Avvio: scheda Actions > Pacchetti Linux > Run workflow, oppure push di un tag v*.
+name: Pacchetti Linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Si compila dentro Ubuntu 22.04 perche' il programma funzioni
+    # anche su distribuzioni con una glibc meno recente (2.35 o successiva).
+    container: ubuntu:22.04
+    steps:
+      - name: Dipendenze
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y build-essential pkg-config libudev-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libclang-dev linux-libc-dev \
+            nasm curl ca-certificates git
+
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Crea il pacchetto
+        run: sh scripts/package-linux-installer.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rayetch-linux-${{ matrix.arch }}
+          path: release-archives/*.tar.gz
+          if-no-files-found: error
