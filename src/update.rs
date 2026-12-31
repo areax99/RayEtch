@@ -246,6 +246,16 @@ fn install_target_at(path: &std::path::Path) -> Target {
     Target { path: path.to_path_buf(), admin: !writable(path.parent().unwrap()) }
 }
 
+/// Linux: the system libraries the new program needs and this computer lacks, as `ldd` reports
+/// them (a too old glibc included). Empty when nothing is missing or `ldd` can't be run; libraries
+/// opened only at run time aren't seen.
+#[cfg(target_os = "linux")]
+fn missing_libraries(program: &std::path::Path) -> Vec<String> {
+    let Ok(out) = std::process::Command::new("ldd").env("LC_ALL", "C").arg(program).output() else { return Vec::new() };
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    text.lines().filter(|l| l.contains("not found")).map(|l| l.trim().to_string()).collect()
+}
+
 fn install_archive_to(file: &std::path::Path, dir: &std::path::Path, target: Target) -> Result<std::path::PathBuf, String> {
     let unpacked = dir.join("unpacked");
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
@@ -268,6 +278,16 @@ fn install_archive_to(file: &std::path::Path, dir: &std::path::Path, target: Tar
     // an archive made before the rename still holds the program under its old name
     let old_name = if cfg!(target_os = "macos") { "BeamForge.app" } else if cfg!(windows) { "beamforge.exe" } else { "beamforge" };
     let new = find(&unpacked, want, 3).or_else(|| find(&unpacked, old_name, 3)).ok_or_else(|| format!("{want} not found in the archive"))?;
+    // the update replaces only the program: stop here, with the old one untouched, when the new
+    // one couldn't start on this computer
+    #[cfg(target_os = "linux")]
+    {
+        let missing = missing_libraries(&new);
+        if !missing.is_empty() {
+            let _ = std::fs::remove_dir_all(dir);
+            return Err(format!("missing system libraries, run install-with-dependencies.sh from the new package: {}", missing.join("; ")));
+        }
+    }
     let Target { path: target, admin } = target;
     if admin {
         swap_as_admin(&new, &target)?;
@@ -661,5 +681,54 @@ mod first_install_tests {
         assert_eq!(r.unwrap(), target);
         assert_eq!(std::fs::read_to_string(target.join("Contents/version")).unwrap(), "new");
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod missing_library_tests {
+    use std::process::Command;
+
+    /// Packs `program` as a release would and installs it over an "old" one; returns the result
+    /// and what is installed afterwards.
+    fn update_with(name: &str, program: &std::path::Path) -> (Result<std::path::PathBuf, String>, Vec<u8>) {
+        let base = std::env::temp_dir().join(format!("bf-libs-{name}-{}", std::process::id()));
+        let (package, dir, bin) = (base.join("RayEtch-test"), base.join("update"), base.join("bin"));
+        for d in [&package, &dir, &bin] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::copy(program, package.join("rayetch")).unwrap();
+        let installed = bin.join("rayetch");
+        std::fs::write(&installed, "old").unwrap();
+        let archive = dir.join("a.tar.gz");
+        assert!(Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(&base).arg("RayEtch-test").status().unwrap().success());
+        let result = super::install_archive_to(&archive, &dir, super::install_target_at(&installed));
+        let now = std::fs::read(&installed).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        (result, now)
+    }
+
+    /// A program that needs an absent library isn't installed: the old one stays.
+    #[test]
+    fn keeps_old_program_when_a_library_is_missing() {
+        let work = std::env::temp_dir().join(format!("bf-libs-build-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("l.c"), "int f(void) { return 0; }").unwrap();
+        std::fs::write(work.join("m.c"), "int f(void); int main(void) { return f(); }").unwrap();
+        let cc = |args: &[&str]| Command::new("cc").current_dir(&work).args(args).status().unwrap().success();
+        assert!(cc(&["-shared", "-fPIC", "-o", "librayetchabsent.so", "l.c"]));
+        assert!(cc(&["-o", "program", "m.c", "-L.", "-lrayetchabsent"]));
+        let (result, now) = update_with("missing", &work.join("program"));
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(result.unwrap_err().contains("librayetchabsent.so"));
+        assert_eq!(now, b"old");
+    }
+
+    /// A program whose libraries are all here replaces the old one.
+    #[test]
+    fn installs_when_libraries_are_there() {
+        let program = std::path::Path::new("/bin/ls");
+        let (result, now) = update_with("present", program);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(now, std::fs::read(program).unwrap());
     }
 }
