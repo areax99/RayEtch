@@ -297,7 +297,12 @@ impl RayEtch {
             self.status = tr("Seleziona un testo e il tracciato da seguire.").into();
             return;
         };
-        let Some(path) = sel.iter().find(|s| s.id != t.id && !matches!(s.geom, Geometry::Text { .. } | Geometry::Image { .. })).and_then(|s| s.world_paths().into_iter().next()) else {
+        let Some(path_shape) = sel.iter().find(|s| s.id != t.id && !matches!(s.geom, Geometry::Text { .. } | Geometry::Image { .. })) else {
+            self.status = tr("Seleziona anche il tracciato da seguire.").into();
+            return;
+        };
+        let path_id = path_shape.id;
+        let Some(path) = path_shape.world_paths().into_iter().next() else {
             self.status = tr("Seleziona anche il tracciato da seguire.").into();
             return;
         };
@@ -308,6 +313,7 @@ impl RayEtch {
             *size *= t.sy.abs().max(1e-6);
             style.path = Some(path);
             style.path_offset = 0.0;
+            style.path_id = Some(path_id);
         }
         t.tx = 0.0;
         t.ty = 0.0;
@@ -321,12 +327,55 @@ impl RayEtch {
         }
         self.checkpoint_now();
         let tid = t.id;
+        // text and path become one object: grouped, so they are picked, moved and turned together
+        let g = self.doc.alloc_id();
+        let mut t = t;
+        t.groups.push(g);
         if let Some(s) = self.doc.find_mut(tid) {
             *s = t;
         }
-        self.selection = vec![tid];
+        if let Some(p) = self.doc.find_mut(path_id) {
+            p.groups.push(g);
+        }
+        self.selection = vec![tid, path_id];
         self.dirty = true;
-        self.status = tr("Testo applicato al tracciato: trascinalo per farlo scorrere lungo il tracciato").into();
+        self.status = tr("Testo applicato al tracciato: testo e tracciato ora sono uniti (Offset nella barra del testo lo fa scorrere)").into();
+    }
+
+    /// Texts on a path follow the shape their path came from: when that shape is edited on its
+    /// own (its nodes, its size), the text is set along it again. The path is kept in the text's
+    /// own coordinates, so moving or turning the two together changes nothing. A path shape that
+    /// is gone leaves the text on its last path.
+    pub fn sync_path_texts(&mut self) {
+        let mut updates: Vec<(u64, Polyline)> = Vec::new();
+        let mut lost: Vec<u64> = Vec::new();
+        for t in &self.doc.shapes {
+            let Geometry::Text { style, .. } = &t.geom else { continue };
+            let Some(pid) = style.path_id else { continue };
+            let Some(p) = self.doc.find(pid) else {
+                lost.push(t.id);
+                continue;
+            };
+            let Some(world) = p.world_paths().into_iter().next() else { continue };
+            let local = Polyline { pts: world.pts.iter().map(|q| t.to_local(*q)).collect(), closed: world.closed };
+            let same = style.path.as_ref().is_some_and(|old| old.closed == local.closed && old.pts.len() == local.pts.len() && old.pts.iter().zip(&local.pts).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
+            if !same {
+                updates.push((t.id, local));
+            }
+        }
+        for id in lost {
+            if let Some(Geometry::Text { style, .. }) = self.doc.find_mut(id).map(|s| &mut s.geom) {
+                style.path_id = None;
+            }
+        }
+        for (id, path) in updates {
+            if let Some(s) = self.doc.find_mut(id) {
+                if let Geometry::Text { style, .. } = &mut s.geom {
+                    style.path = Some(path);
+                }
+                s.geom.rebuild_text();
+            }
+        }
     }
 
     /// "Ritaglia immagine": a picture cut to the selected closed shape's box, white outside it.

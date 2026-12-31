@@ -610,6 +610,15 @@ impl RayEtch {
                 app.show_device = true;
                 app.device_tab = 1;
             }
+            // RAYETCH_OPEN=textcircle: a text applied to a 60 mm circle
+            if v.contains("textcircle") {
+                let c = app.doc.add_shape(Shape::new(0, Geometry::Ellipse { rx: 60.0, ry: 60.0 }, 0, 200.0, 200.0));
+                app.new_text = "RayEtch su un cerchio".into();
+                app.text_size = 14.0;
+                let t = app.make_text_shape([200.0, 200.0]);
+                app.selection = vec![t, c];
+                app.text_on_path();
+            }
             if v.contains("movetab") {
                 app.right_tab = RightTab::Move;
             }
@@ -2957,6 +2966,7 @@ impl eframe::App for RayEtch {
         // A solid coat under everything, so no translucent gap can dim the window.
         ui.painter().rect_filled(ui.max_rect(), 0.0, crate::theme::p().bg.to_opaque());
         self.poll_laser();
+        self.sync_path_texts();
         self.poll_import(&ctx);
         self.auto_connect(&ctx);
         if !crate::system_frame() {

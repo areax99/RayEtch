@@ -37,7 +37,6 @@ pub struct BugReport {
     pub title: String,
     pub description: String,
     pub steps: String,
-    pub email: String,
     pub include_system: bool,
     pub sending: Option<Arc<Mutex<Option<Sent>>>>,
     pub result: Option<Sent>,
@@ -87,9 +86,6 @@ pub fn body(r: &BugReport, system: &str) -> String {
     }
     if r.include_system {
         b += &format!("\n### Sistema\n\n{system}\n");
-    }
-    if !r.email.trim().is_empty() {
-        b += &format!("\n### Contatto\n\n{}\n", r.email.trim());
     }
     b += "\n_Inviata da RayEtch (Guida › Segnala un problema)_\n";
     b
@@ -209,9 +205,6 @@ pub fn window(app: &mut RayEtch, ctx: &egui::Context) {
                 ui.end_row();
                 ui.label(tr("Passi per riprodurlo"));
                 ui.add(egui::TextEdit::multiline(&mut r.steps).desired_width(440.0).desired_rows(3).hint_text(tr("1. Apri…  2. Clicca…  (facoltativo)")));
-                ui.end_row();
-                ui.label(tr("Email"));
-                ui.add(egui::TextEdit::singleline(&mut r.email).desired_width(440.0).hint_text(tr("Facoltativa, per essere ricontattato: sarà visibile pubblicamente")));
                 ui.end_row();
             });
             ui.add_space(4.0);

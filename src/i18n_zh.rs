@@ -856,6 +856,7 @@ pub static ZH: &[(&str, &str)] = &[
     ("DirectX 12 / Vulkan / Metal", "DirectX 12 / Vulkan / Metal"),
     ("Motore grafico", "图形引擎"),
     ("Scheda grafica in uso: {}", "使用中的显卡：{}"),
+    ("Testo applicato al tracciato: testo e tracciato ora sono uniti (Offset nella barra del testo lo fa scorrere)", "文字已应用到路径：文字和路径现已合为一体（文字栏中的偏移可使其滑动）"),
     ("Lavoro terminato", "作业已完成"),
     ("Duplicato (le copie sono sopra gli originali)", "已重复（副本位于原件上方）"),
     ("Seleziona almeno 2 oggetti da raggruppare.", "请至少选择 2 个对象来分组。"),

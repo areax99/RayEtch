@@ -227,11 +227,16 @@ pub struct TextStyle {
     /// how far along the path the text is moved, mm ("Offset" while on a path; dragging the text)
     #[serde(default)]
     pub path_offset: f64,
+    /// the shape the path comes from: text and path stay linked (the original's
+    /// Project::SetAssociation in UndoApplyPathToText::Redo 0x100102ee0), so editing the path
+    /// moves the text along with it
+    #[serde(default)]
+    pub path_id: Option<u64>,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { bold: false, italic: false, upper: false, distort: false, welded: false, hspace: 0.0, vspace: 0.0, align_x: 1, align_y: 1, eval: 0, offset: 0, path: None, path_offset: 0.0 }
+        TextStyle { bold: false, italic: false, upper: false, distort: false, welded: false, hspace: 0.0, vspace: 0.0, align_x: 1, align_y: 1, eval: 0, offset: 0, path: None, path_offset: 0.0, path_id: None }
     }
 }
 
@@ -462,11 +467,16 @@ fn on_path(text: &str, size: f64, font_name: &str, style: &TextStyle, path: &Pol
         let f = (d - acc[i]) / (acc[i + 1] - acc[i]).max(1e-12);
         Some(([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], (b[1] - a[1]).atan2(b[0] - a[0])))
     };
-    // vertical placement of the letters against the path
+    // vertical placement of the letters against the path, from the letters' own height: the
+    // path runs through their middle (Allinea Y centrale), along their top, or on the baseline.
+    // A fixed share of the size missed the middle of lower-case or tall fonts (GitHub report,
+    // 31 December 2026: the circle didn't cross the middle of the text)
+    let (lo, hi) = gl.iter().flat_map(|g| g.2.iter()).flat_map(|p| p.pts.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[1]), b.max(q[1])));
+    let (lo, hi) = if lo.is_finite() { (lo, hi) } else { (0.0, size * 0.72) };
     let lift = match style.align_y {
-        0 => -size * 0.72,
+        0 => -hi,
         2 => 0.0,
-        _ => -size * 0.36,
+        _ => -(lo + hi) / 2.0,
     };
     let mut letters: Vec<Vec<Polyline>> = Vec::new();
     for (k, (x, adv, polys)) in gl.into_iter().enumerate() {
@@ -574,6 +584,19 @@ mod style_tests {
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    /// Allinea Y centrale: the path runs through the middle of the letters' height.
+    #[test]
+    fn path_runs_through_the_middle_of_the_text() {
+        let font = fonts()[0].name.clone();
+        let path = Polyline { pts: vec![[0.0, 0.0], [200.0, 0.0]], closed: false };
+        for word in ["HELLO", "mano"] {
+            let st = TextStyle { path: Some(path.clone()), align_y: 1, ..TextStyle::default() };
+            let o = styled_outline(word, 10.0, &font, &st);
+            let (lo, hi) = bounds(o.iter()).unwrap();
+            assert!((lo[1] + hi[1]).abs() < 0.05, "{word}: {lo:?} {hi:?}");
+        }
+    }
 
     /// Letters follow the path (a straight line along X here) and the offset slides them along it;
     /// a point is found back at its distance along the path.
