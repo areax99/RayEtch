@@ -281,28 +281,66 @@ pub fn cut(shapes: &mut Vec<Shape>, hit: &Hit, no_join: bool) -> Option<Polyline
     let target = paths.get(hit.path)?.clone();
     let mut rest: Vec<Polyline> = paths.iter().enumerate().filter(|(i, _)| *i != hit.path).map(|(_, p)| p.clone()).collect();
     let pieces = remains(&target, hit);
-    if no_join {
-        rest.extend(pieces);
-    } else {
-        rest.extend(pieces);
+    rest.extend(pieces);
+    if !no_join {
         rest = join(rest);
+        // ends that meet another shape's open ends (two overlapping shapes trimmed where they
+        // cross) are joined to them too, into one shape, as the original's auto-join does
+        // (GitHub report, 31 December 2026: the trimmed pieces stayed open vectors)
+        let layer = shapes[idx].layer;
+        loop {
+            let ends: Vec<P2> = rest.iter().filter(|p| !p.closed && !p.pts.is_empty()).flat_map(|p| [p.pts[0], *p.pts.last().unwrap()]).collect();
+            if ends.is_empty() {
+                break;
+            }
+            let mut took = false;
+            for j in 0..shapes.len() {
+                if j == idx || shapes[j].layer != layer || !shapes[j].groups.is_empty() || matches!(shapes[j].geom, Geometry::Image { .. } | Geometry::Text { .. }) {
+                    continue;
+                }
+                let theirs = shapes[j].world_paths();
+                let (meet, keep): (Vec<Polyline>, Vec<Polyline>) =
+                    theirs.into_iter().partition(|p| !p.closed && !p.pts.is_empty() && ends.iter().any(|e| near(*e, p.pts[0]) || near(*e, *p.pts.last().unwrap())));
+                if meet.is_empty() {
+                    continue;
+                }
+                rest.extend(meet);
+                if keep.is_empty() {
+                    shapes[j].geom = Geometry::Path { subpaths: Vec::new() };
+                } else {
+                    set_world_paths(&mut shapes[j], keep);
+                }
+                took = true;
+            }
+            if !took {
+                break;
+            }
+            rest = join(rest);
+        }
     }
     let cut_piece = Polyline { pts: hit.piece.clone(), closed: hit.whole && target.closed };
     let cut_piece = if cut_piece.closed { Polyline { pts: target.pts.clone(), closed: true } } else { cut_piece };
+    let id = shapes[idx].id;
     if rest.is_empty() {
         shapes.remove(idx);
     } else {
-        let s = &mut shapes[idx];
-        s.geom = Geometry::Path { subpaths: rest };
-        s.tx = 0.0;
-        s.ty = 0.0;
-        s.sx = 1.0;
-        s.sy = 1.0;
-        s.rot = 0.0;
-        s.tabs.clear();
-        s.barcode = None;
+        set_world_paths(&mut shapes[idx], rest);
     }
+    // shapes whose every outline was joined into the trimmed one are gone
+    shapes.retain(|s| s.id == id || !matches!(&s.geom, Geometry::Path { subpaths } if subpaths.is_empty()));
     Some(cut_piece)
+}
+
+/// A shape becomes plain outlines given in world mm.
+fn set_world_paths(s: &mut Shape, paths: Vec<Polyline>) {
+    s.geom = Geometry::Path { subpaths: paths };
+    s.tx = 0.0;
+    s.ty = 0.0;
+    s.sx = 1.0;
+    s.sy = 1.0;
+    s.rot = 0.0;
+    s.tabs.clear();
+    s.barcode = None;
 }
 
 #[cfg(test)]
@@ -311,6 +349,28 @@ mod tests {
 
     fn line(a: P2, b: P2) -> Shape {
         Shape::new(0, Geometry::Path { subpaths: vec![Polyline { pts: vec![a, b], closed: false }] }, 0, 0.0, 0.0)
+    }
+
+    #[test]
+    fn two_overlapping_squares_trimmed_become_one_closed_outline() {
+        let sq = |x: f64| { let y = x * 0.6; Polyline { pts: vec![[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]], closed: true } };
+        let mut shapes = vec![Shape::new(1, Geometry::Path { subpaths: vec![sq(0.0)] }, 0, 0.0, 0.0), Shape::new(2, Geometry::Path { subpaths: vec![sq(5.0)] }, 0, 0.0, 0.0)];
+        // the first square's right side lies inside the second, the second's left inside the first
+        let hit = find(&shapes, |_| true, [10.0, 6.0], 0.5).unwrap();
+        cut(&mut shapes, &hit, false);
+        let hit = find(&shapes, |_| true, [5.0, 6.0], 0.5).unwrap();
+        cut(&mut shapes, &hit, false);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let p = shapes[0].world_paths();
+        assert_eq!(p.len(), 1);
+        assert!(p[0].closed);
+        // Ctrl held: the pieces stay apart
+        let mut apart = vec![Shape::new(1, Geometry::Path { subpaths: vec![sq(0.0)] }, 0, 0.0, 0.0), Shape::new(2, Geometry::Path { subpaths: vec![sq(5.0)] }, 0, 0.0, 0.0)];
+        let hit = find(&apart, |_| true, [10.0, 6.0], 0.5).unwrap();
+        cut(&mut apart, &hit, true);
+        let hit = find(&apart, |_| true, [5.0, 6.0], 0.5).unwrap();
+        cut(&mut apart, &hit, true);
+        assert_eq!(apart.len(), 2);
     }
 
     #[test]
@@ -337,7 +397,7 @@ mod tests {
         let mut shapes = vec![Shape::new(1, Geometry::Path { subpaths: vec![sq] }, 0, 0.0, 0.0), line([5.0, -5.0], [5.0, 15.0])];
         shapes[1].id = 2;
         // the square's right part between the two crossings at x = 5 (bottom and top)
-        let hit = find(&shapes, |_| true, [10.0, 5.0], 0.5).unwrap();
+        let hit = find(&shapes, |_| true, [10.0, 6.0], 0.5).unwrap();
         assert!(!hit.whole);
         cut(&mut shapes, &hit, false);
         let p = &shapes[0].world_paths()[0];
