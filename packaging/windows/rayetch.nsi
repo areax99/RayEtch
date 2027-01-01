@@ -32,7 +32,7 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "RayEtch"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "RayEtch Setup"
-VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright 2026 servimmagine - Apache License 2.0"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright 2026 areax99 - Apache License 2.0"
 
 LangString RuntimeLink ${LANG_ENGLISH} "Microsoft Visual C++ runtime downloads"
 LangString RuntimeLink ${LANG_ITALIAN} "Scarica il runtime Microsoft Visual C++"
@@ -71,7 +71,7 @@ Section
   CreateShortcut "$SMPROGRAMS\RayEtch.lnk" "$INSTDIR\rayetch.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "RayEtch"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "servimmagine"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "areax99"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\rayetch.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

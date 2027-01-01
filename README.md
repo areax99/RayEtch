@@ -120,6 +120,6 @@ See the [code signing policy and privacy policy](https://areax99.github.io/RayEt
 
 ## License
 
-Copyright 2026 servimmagine. RayEtch is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). Third-party components remain subject to their respective licenses.
+Copyright 2026 areax99. RayEtch is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). Third-party components remain subject to their respective licenses.
 
 LightBurn is a trademark of its respective owner. RayEtch is not affiliated with or endorsed by LightBurn.

@@ -66,4 +66,4 @@ LightBurn es una marca de su respectivo titular. RayEtch no está afiliado a Lig
 
 ## Licencia
 
-Copyright 2026 servimmagine. RayEtch se distribuye bajo la [licencia Apache 2.0](LICENSE); consulta también [NOTICE](NOTICE). Los componentes de terceros siguen sujetos a sus respectivas licencias.
+Copyright 2026 areax99. RayEtch se distribuye bajo la [licencia Apache 2.0](LICENSE); consulta también [NOTICE](NOTICE). Los componentes de terceros siguen sujetos a sus respectivas licencias.

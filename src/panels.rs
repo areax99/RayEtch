@@ -3899,7 +3899,7 @@ pub fn windows(app: &mut RayEtch, ctx: &egui::Context) {
             ui.heading(egui::RichText::new(format!("◆ RayEtch {}", crate::update::current())).color(ACCENT));
             ui.label(tr("Software libero per progettare e controllare laser."));
             ui.add_space(6.0);
-            ui.label("Copyright © 2026 servimmagine");
+            ui.label("Copyright © 2026 areax99");
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(tr("Compilato il:")).strong());
                 ui.label(format!("{} UTC", env!("RAYETCH_BUILD_UTC")));

@@ -66,4 +66,4 @@ LightBurn ist eine Marke des jeweiligen Inhabers. RayEtch ist nicht mit LightBur
 
 ## Lizenz
 
-Copyright 2026 servimmagine. RayEtch steht unter der [Apache-Lizenz 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Komponenten Dritter unterliegen weiterhin ihren jeweiligen Lizenzen.
+Copyright 2026 areax99. RayEtch steht unter der [Apache-Lizenz 2.0](LICENSE); siehe auch [NOTICE](NOTICE). Komponenten Dritter unterliegen weiterhin ihren jeweiligen Lizenzen.

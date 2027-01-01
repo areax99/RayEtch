@@ -102,6 +102,6 @@ RayEtch 目前处于测试阶段。功能可能会变化，可能出现错误，
 
 ## 许可证
 
-Copyright 2026 servimmagine。RayEtch 采用 [Apache License 2.0](LICENSE) 许可证；另请参阅 [NOTICE](NOTICE)。第三方组件仍受其各自许可证约束。
+Copyright 2026 areax99。RayEtch 采用 [Apache License 2.0](LICENSE) 许可证；另请参阅 [NOTICE](NOTICE)。第三方组件仍受其各自许可证约束。
 
 LightBurn 是其各自所有者的商标。RayEtch 与 LightBurn 无关联，也未获得其认可。
