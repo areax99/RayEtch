@@ -22,6 +22,18 @@ AllowSkipFiles off
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Italian"
+
+; Program details shown in the setup's Properties (needed for code signing).
+; Windows wants four numbers: "1.0.0-beta.10" becomes 1.0.0.0, the full text stays in ProductVersion.
+!searchparse /noerrors "${APP_VERSION}-" "" VERSION_NUMBERS "-"
+VIProductVersion "${VERSION_NUMBERS}.0"
+VIFileVersion "${VERSION_NUMBERS}.0"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "RayEtch"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "RayEtch Setup"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright 2026 servimmagine - Apache License 2.0"
+
 LangString RuntimeLink ${LANG_ENGLISH} "Microsoft Visual C++ runtime downloads"
 LangString RuntimeLink ${LANG_ITALIAN} "Scarica il runtime Microsoft Visual C++"
 

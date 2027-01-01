@@ -43,7 +43,12 @@ Download the package for your system from the [Releases page](https://github.com
 
 Run the installer (`-setup.exe`), or extract the portable `.zip`. Packages are available for x86-64 and ARM64.
 
-The installer is not code-signed yet, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** only if you downloaded the file from the official Releases page.
+RayEtch is not code-signed yet, so Windows may say the file *"isn't commonly downloaded"*. This means the file is new and not widely downloaded; it does not mean a virus was found.
+
+1. **In Edge:** open the downloads list, hover over the file and choose **… → Keep**, then **Show more → Keep anyway**.
+2. **At launch,** if *"Windows protected your PC"* appears, choose **More info → Run anyway**.
+
+Do this only for files from the [official Releases page](https://github.com/areax99/RayEtch/releases). If Windows names a specific virus, do not open the file and [tell us](https://github.com/areax99/RayEtch/issues).
 
 ### macOS
 
@@ -108,6 +113,10 @@ RayEtch is in beta. Features may change, bugs may occur, and file import may not
 ## Safety
 
 Always check the preview, work area, speed, and power before running a job. Use suitable eye protection and ventilation, follow your machine's safety instructions, and never leave an operating laser unattended.
+
+## Code signing policy
+
+See the [code signing policy and privacy policy](https://areax99.github.io/RayEtch/code-signing.html).
 
 ## License
 

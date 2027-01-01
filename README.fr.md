@@ -28,6 +28,15 @@ Développée en **Rust**.
 
 Vous souhaitez compiler RayEtch vous-même ? Consultez le [guide de compilation](RELEASE-GUIDE.md) pour installer Rust et suivre les instructions pour macOS, Windows et Linux.
 
+## Avertissement de Windows au téléchargement
+
+RayEtch n'a pas encore de signature numérique : Windows peut donc signaler que le fichier *n'est pas fréquemment téléchargé*. Cela signifie que le fichier est récent et peu diffusé, pas qu'un virus a été trouvé.
+
+1. **Dans Edge :** ouvrez la liste des téléchargements, survolez le fichier et choisissez **… → Conserver**, puis **Afficher plus → Conserver quand même**.
+2. **Au lancement,** si *« Windows a protégé votre ordinateur »* apparaît, choisissez **Informations complémentaires → Exécuter quand même**.
+
+Faites-le uniquement pour les fichiers de la [page officielle des versions](https://github.com/areax99/RayEtch/releases). Si Windows indique le nom d'un virus, n'ouvrez pas le fichier et [prévenez-nous](https://github.com/areax99/RayEtch/issues).
+
 ## Ouvrir RayEtch sur macOS
 
 L'application macOS n'est pas notariée par Apple : macOS peut donc la bloquer à la première ouverture. Téléchargez-la depuis la [page officielle des versions](https://github.com/areax99/RayEtch/releases) ; la version Universal est compatible avec les Mac Apple Silicon et Intel.

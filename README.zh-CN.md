@@ -35,7 +35,12 @@ RayEtch 是一款激光切割与雕刻桌面应用，工作流程与 LightBurn �
 
 运行安装程序（`-setup.exe`），或解压便携版 `.zip`。提供 x86-64 和 ARM64 版本。
 
-安装程序目前尚未进行代码签名，Windows SmartScreen 可能会提示“Windows 已保护你的电脑”。仅当文件来自官方 Releases 页面时，才点击 **更多信息 → 仍要运行**。
+RayEtch 目前尚未进行代码签名，因此 Windows 可能会提示该文件“不常下载”。这表示文件较新、下载量较少，并不表示发现了病毒。
+
+1. **在 Edge 中：** 打开下载列表，将鼠标移到文件上，选择 **… → 保留**，然后选择 **显示更多 → 仍然保留**。
+2. **启动时：** 如果出现“Windows 已保护你的电脑”，请选择 **更多信息 → 仍要运行**。
+
+仅对来自 [官方 Releases 页面](https://github.com/areax99/RayEtch/releases) 的文件执行此操作。如果 Windows 显示了具体的病毒名称，请不要打开文件，并 [告诉我们](https://github.com/areax99/RayEtch/issues)。
 
 ### macOS
 
