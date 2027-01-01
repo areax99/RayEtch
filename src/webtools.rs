@@ -2,9 +2,9 @@
 //! the browser, then the person's own web tools, then "Gestisci strumenti utente…".
 //!
 //! The original (MainWindow::SetupWebTools, Core_WebToolsLoader) downloads its list from
-//! webtools.json: Cuttle at https://cuttle.xyz/ and My Laser Tools at
-//! https://lightburn.mylasertools.com/lightburn, opened in its own browser window; RayEtch opens
-//! them in its own window too (webview.rs). The person's own tools ("UserWebTools") are kept in
+//! webtools.json and opens them in its own browser window; RayEtch opens Cuttle at
+//! https://cuttle.xyz/ and My Laser Tools at its public site, https://www.mylasertools.com/, in
+//! its own window too (webview.rs). The person's own tools ("UserWebTools") are kept in
 //! user_web_tools.json beside the settings.
 
 use crate::app::RayEtch;
@@ -13,11 +13,10 @@ use crate::i18n::tr;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
-/// The original's two web tools: (menu id, name, address, other domains they may open), from
-/// its webtools.json ("AllowedDomains").
+/// The two built-in web tools: (menu id, name, address, other domains they may open).
 pub const BUILT_IN: [(&str, &str, &str, &str); 2] = [
     ("web_cuttle", "Cuttle", "https://cuttle.xyz/", "stripe.com"),
-    ("web_mlt", "My Laser Tools", "https://lightburn.mylasertools.com/lightburn", "accounts.google.com"),
+    ("web_mlt", "My Laser Tools", "https://www.mylasertools.com/", "accounts.google.com"),
 ];
 
 /// Files the tool windows downloaded, waiting to be imported by the main window.
@@ -35,7 +34,9 @@ fn platform_user_agent() -> &'static str {
 fn spec(name: &str, home: &str, domains: Vec<String>, allow_all: bool, suffix: &str, start_home: bool) -> crate::webview::Spec {
     let st = crate::webview::load_states().remove(name).unwrap_or_default();
     let start_home = start_home || st.start_home;
-    let start = if start_home || st.last_url.is_empty() || !st.last_url.starts_with("http") { String::new() } else { st.last_url };
+    // up to beta 10 My Laser Tools opened on its LightBurn pages: don't go back there
+    let old_page = crate::webview::host(&st.last_url) == "lightburn.mylasertools.com";
+    let start = if start_home || old_page || st.last_url.is_empty() || !st.last_url.starts_with("http") { String::new() } else { st.last_url };
     crate::webview::Spec {
         name: name.into(),
         home: if home.contains("://") { home.into() } else { format!("https://{home}") },
@@ -52,7 +53,6 @@ fn spec(name: &str, home: &str, domains: Vec<String>, allow_all: bool, suffix: &
         copy: tr("Copia indirizzo").into(),
         start_home,
         start_home_label: tr("Inizia sempre da Home").into(),
-        rename_to: "RayEtch".into(),
     }
 }
 
@@ -114,7 +114,7 @@ pub fn pump(app: &mut RayEtch, ctx: &egui::Context) {
         let ext = f.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if crate::formats::all_exts().iter().any(|e| e.eq_ignore_ascii_case(&ext)) {
             app.import_path(&f);
-            // "Send to RayEtch": the design comes forward with what was sent
+            // the design comes forward with what was downloaded
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         } else {
             app.status = crate::i18n::trf("Scaricato {} (non importabile)", &[&f.display()]);
@@ -215,9 +215,8 @@ pub fn open_url(url: &str) {
 /// Run a Strumenti Web item; false when `id` isn't one.
 pub fn run(app: &mut RayEtch, id: &str) -> bool {
     if let Some((_, name, url, domains)) = BUILT_IN.iter().find(|(i, _, _, _)| *i == id) {
-        // webtools.json gives both tools the user agent suffix "LightBurn": the sites show their
-        // "Send to LightBurn" button only then
-        let s = spec(name, url, vec![domains.to_string()], false, "LightBurn", false);
+        // RayEtch tells the sites its own name; designs come in through their normal downloads
+        let s = spec(name, url, vec![domains.to_string()], false, "RayEtch", false);
         open_tool(app, s);
         return true;
     }

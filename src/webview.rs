@@ -4,9 +4,8 @@
 //!
 //! It runs as a second RayEtch process (`rayetch --webtool <json>`), so its window and event loop
 //! never get in the way of the main window's. It uses the system's web engine (WebKit on macOS,
-//! WebView2 on Windows, WebKitGTK on Linux). Like the original it tells the sites who it is with "LightBurn" at the
-//! end of its user agent (webtools.json UserAgentSuffix): that is what makes Cuttle and My Laser
-//! Tools show their "Send to LightBurn" button, renamed "Send to RayEtch" on the page. What it reports back goes on its standard output, one line each:
+//! WebView2 on Windows, WebKitGTK on Linux). It tells the sites who it is with "RayEtch" at the end of its user
+//! agent. What it reports back goes on its standard output, one line each:
 //! `IMPORT <path>` for a finished download, which the main window imports into the design
 //! (the original's handleWebToolDownload).
 
@@ -35,8 +34,6 @@ pub struct Spec {
     /// the "Inizia sempre da Home" switch and its words
     pub start_home: bool,
     pub start_home_label: String,
-    /// shown instead of "LightBurn" on the site's buttons ("Send to LightBurn" → "Send to RayEtch")
-    pub rename_to: String,
 }
 
 /// What a tool remembers between openings (the original's WebTool_<name> settings).
@@ -321,16 +318,6 @@ label{{display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer
         });
     if !spec.user_agent.is_empty() {
         b = b.with_user_agent(&spec.user_agent);
-    }
-    if !spec.rename_to.is_empty() {
-        // the site's "Send to LightBurn" button says where it really goes
-        let js = format!(
-            r#"(function(){{var to={to};function fix(n){{var w=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);var t;while((t=w.nextNode())){{if(/LightBurn/.test(t.nodeValue)&&t.parentElement&&t.parentElement.closest('button,a,[role=button]'))t.nodeValue=t.nodeValue.replace(/LightBurn/g,to);}}}}
-function go(){{fix(document.body);new MutationObserver(function(m){{m.forEach(function(r){{r.addedNodes.forEach(function(x){{if(x.nodeType===1)fix(x);else if(x.nodeType===3&&x.parentNode)fix(x.parentNode);}});if(r.type==='characterData'&&r.target.parentNode)fix(r.target.parentNode);}});}}).observe(document.body,{{childList:true,subtree:true,characterData:true}});}}
-if(document.body)go();else document.addEventListener('DOMContentLoaded',go);}})();"#,
-            to = serde_json::to_string(&spec.rename_to).unwrap_or_default()
-        );
-        b = b.with_initialization_script(js);
     }
     let Ok(view) = b.build_in(&window) else { return };
     restore_cookies(&view);
